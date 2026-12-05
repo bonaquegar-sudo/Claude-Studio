@@ -1,4 +1,5 @@
 pub mod drums;
+pub mod effects;
 pub mod sampler;
 pub mod synth;
 
