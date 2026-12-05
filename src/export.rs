@@ -87,7 +87,9 @@ pub fn export(p: &Project, s: Arc<SampleCache>, mode: PlayMode, path: &Path, fmt
     if fmt == Format::Wav {
         return write_wav(path, &data);
     }
-    let tmp = std::env::temp_dir().join(format!("estudio-export-{}.wav", std::process::id()));
+    static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let n = N.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let tmp = std::env::temp_dir().join(format!("estudio-export-{}-{n}.wav", std::process::id()));
     write_wav(&tmp, &data)?;
     let (t, o) = (tmp.to_string_lossy().to_string(), path.to_string_lossy().to_string());
     let r = match fmt {
