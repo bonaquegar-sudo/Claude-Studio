@@ -78,7 +78,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         let mut remove = None;
         for (i, d) in s.sample_dirs.iter().enumerate() {
             ui.horizontal(|ui| {
-                if ui.small_button("✕").clicked() {
+                if ui.small_button("×").clicked() {
                     remove = Some(i);
                 }
                 ui.label(d.display().to_string());

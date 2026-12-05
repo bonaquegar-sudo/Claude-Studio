@@ -26,6 +26,7 @@ pub enum Command {
     AddClip { track: usize, start: u32, len: Option<u32>, source: ClipSource },
     MoveClip { id: u32, track: usize, start: u32 },
     RemoveClip { id: u32 },
+    SetTrack { track: usize, name: Option<String>, mute: Option<bool> },
     SetMixer {
         track: usize,
         name: Option<String>,
@@ -248,6 +249,12 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
         Command::RemoveClip { id } => {
             let i = p.clips.iter().position(|c| c.id == id).ok_or(format!("clip {id} no existe"))?;
             p.clips.remove(i);
+        }
+        Command::SetTrack { track, name, mute } => {
+            let i = track_ok(p, track)?;
+            let t = &mut p.tracks[i];
+            if let Some(v) = name { t.name = v; }
+            if let Some(v) = mute { t.mute = v; }
         }
         Command::SetMixer { track, name, volume, pan, mute, solo } => {
             let t = mixer_ok(p, track)?;
@@ -476,6 +483,14 @@ mod tests {
         for (name, inst) in presets() {
             apply(&mut p, Command::AddChannel { name: name.into(), instrument: inst, mixer_track: None }).unwrap();
         }
+    }
+
+    #[test]
+    fn set_track_renames_and_mutes() {
+        let mut p = Project::new_default();
+        apply(&mut p, Command::SetTrack { track: 2, name: Some("Batería".into()), mute: Some(true) }).unwrap();
+        assert_eq!(p.tracks[2], PlaylistTrack { name: "Batería".into(), mute: true });
+        assert!(apply(&mut p, Command::SetTrack { track: 99, name: None, mute: None }).is_err());
     }
 
     #[test]
