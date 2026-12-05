@@ -1,0 +1,236 @@
+use crate::command::Command;
+use crate::export::{analyze_mix, Format};
+use crate::project::presets;
+use crate::render::PlayMode;
+use crate::ui::App;
+use eframe::egui;
+use serde::Deserialize;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::net::{TcpListener, TcpStream};
+use std::path::PathBuf;
+use std::sync::mpsc;
+
+pub type Reply = mpsc::Sender<Result<Value, String>>;
+
+/// One request from Claude. Wire format: one JSON object per line,
+/// `{"id":1,"method":"apply","params":{...}}` → `{"id":1,"result":...}` | `{"id":1,"error":"..."}`.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "method", content = "params", rename_all = "snake_case")]
+pub enum Request {
+    GetProject { section: Option<String> },
+    Apply { commands: Vec<Command> },
+    Undo,
+    Redo,
+    ListSounds,
+    Transport { action: String, tick: Option<f64>, mode: Option<PlayMode>, pattern: Option<u32> },
+    Export { path: PathBuf, format: Option<Format>, mode: Option<PlayMode> },
+    AnalyzeMix { mode: Option<PlayMode> },
+    Save { path: Option<PathBuf> },
+    Open { path: PathBuf },
+    New,
+    Screenshot { path: Option<PathBuf> },
+}
+
+impl Request {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Request::GetProject { .. } => "get_project",
+            Request::Apply { .. } => "apply",
+            Request::Undo => "undo",
+            Request::Redo => "redo",
+            Request::ListSounds => "list_sounds",
+            Request::Transport { .. } => "transport",
+            Request::Export { .. } => "export",
+            Request::AnalyzeMix { .. } => "analyze_mix",
+            Request::Save { .. } => "save",
+            Request::Open { .. } => "open",
+            Request::New => "new",
+            Request::Screenshot { .. } => "screenshot",
+        }
+    }
+}
+
+pub struct Pending {
+    pub req: Request,
+    pub reply: Reply,
+}
+
+/// Listens on 127.0.0.1:port; every request is handed to the UI thread through the returned channel.
+pub fn spawn(port: u16, ctx: Option<egui::Context>) -> Result<mpsc::Receiver<Pending>, String> {
+    let listener = TcpListener::bind(("127.0.0.1", port)).map_err(|_| format!("Puerto {port} ocupado: Claude no podrá conectar. Cambia el puerto en Ajustes."))?;
+    let (tx, rx) = mpsc::channel();
+    std::thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let (tx, ctx) = (tx.clone(), ctx.clone());
+            std::thread::spawn(move || connection(stream, tx, ctx));
+        }
+    });
+    Ok(rx)
+}
+
+fn connection(stream: TcpStream, tx: mpsc::Sender<Pending>, ctx: Option<egui::Context>) {
+    let Ok(mut out) = stream.try_clone() else { return };
+    for line in BufReader::new(stream).lines() {
+        let Ok(line) = line else { return };
+        if line.trim().is_empty() {
+            continue;
+        }
+        let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        let id = v.get("id").cloned().unwrap_or(Value::Null);
+        let resp = match serde_json::from_value::<Request>(v) {
+            Err(e) => json!({ "id": id, "error": format!("petición inválida: {e}") }),
+            Ok(req) => {
+                let (rtx, rrx) = mpsc::channel();
+                if tx.send(Pending { req, reply: rtx }).is_err() {
+                    return;
+                }
+                if let Some(c) = &ctx {
+                    c.request_repaint();
+                }
+                match rrx.recv() {
+                    Ok(Ok(r)) => json!({ "id": id, "result": r }),
+                    Ok(Err(e)) => json!({ "id": id, "error": e }),
+                    Err(_) => json!({ "id": id, "error": "la app no respondió" }),
+                }
+            }
+        };
+        if writeln!(out, "{resp}").is_err() {
+            return;
+        }
+    }
+}
+
+fn section(app: &App, s: Option<&str>) -> Result<Value, String> {
+    let p = app.project();
+    let full = serde_json::to_value(p).unwrap();
+    let body = match s {
+        None | Some("all") => full,
+        Some("channels") => json!({ "channels": full["channels"] }),
+        Some("patterns") => json!({ "patterns": full["patterns"] }),
+        Some("playlist") => json!({ "tracks": full["tracks"], "clips": full["clips"] }),
+        Some("mixer") => json!({ "mixer": full["mixer"] }),
+        Some(x) => return Err(format!("sección desconocida '{x}' (channels, patterns, playlist, mixer)")),
+    };
+    Ok(json!({
+        "project": body,
+        "ui": { "current_pattern": app.current_pattern, "mode": app.mode, "playing": app.playing(), "tick": app.tick(), "file": app.file },
+    }))
+}
+
+/// Runs a request on the UI thread. `None` = the reply is sent later (worker thread / next frame).
+pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value, String>> {
+    Some(match req {
+        Request::GetProject { section: s } => section(app, s.as_deref()),
+        Request::Apply { commands } => app.exec(commands).map(|ids| json!({ "ids": ids, "version": app.history.version })),
+        Request::Undo => {
+            app.undo();
+            Ok(json!({ "version": app.history.version }))
+        }
+        Request::Redo => {
+            app.redo();
+            Ok(json!({ "version": app.history.version }))
+        }
+        Request::ListSounds => Ok(json!({
+            "presets": presets().into_iter().map(|(n, i)| json!({ "name": n, "instrument": i })).collect::<Vec<_>>(),
+            "effects": crate::ui::effect_defaults().into_iter().map(|(n, e)| json!({ "name": n, "effect": e })).collect::<Vec<_>>(),
+            "samples": app.sample_files,
+        })),
+        Request::Transport { action, tick, mode, pattern } => {
+            if let Some(id) = pattern {
+                if app.project().pattern(id).is_none() {
+                    return Some(Err(format!("patrón {id} no existe")));
+                }
+                app.current_pattern = id;
+                if mode.is_none() && app.mode != PlayMode::Song {
+                    app.set_mode(PlayMode::Pattern { id });
+                }
+            }
+            if let Some(m) = mode {
+                app.set_mode(m);
+            }
+            match action.as_str() {
+                "play" => app.play(),
+                "stop" => app.stop(),
+                "seek" => app.seek(tick.unwrap_or(0.0)),
+                "none" => {}
+                a => return Some(Err(format!("acción desconocida '{a}' (play, stop, seek, none)"))),
+            }
+            Ok(json!({ "mode": app.mode, "current_pattern": app.current_pattern }))
+        }
+        Request::Export { path, format, mode } => {
+            let Some(fmt) = format.or_else(|| Format::from_path(&path)) else {
+                return Some(Err("formato desconocido: usa .wav, .mp3 o .mp4".into()));
+            };
+            let mode = mode.unwrap_or_else(|| app.render_mode());
+            app.export_bg(path, fmt, mode, Some(reply.clone()));
+            return None;
+        }
+        Request::AnalyzeMix { mode } => {
+            let (p, s, mode, reply) = (app.project().clone(), app.samples.clone(), mode.unwrap_or_else(|| app.render_mode()), reply.clone());
+            std::thread::spawn(move || {
+                let _ = reply.send(Ok(json!({ "mode": mode, "tracks": analyze_mix(&p, s, mode) })));
+            });
+            return None;
+        }
+        Request::Save { path } => app.save(path.as_deref()).map(|p| json!({ "path": p })),
+        Request::Open { path } => app.open(&path).map(|_| json!({ "ok": true })),
+        Request::New => {
+            app.new_project();
+            Ok(json!({ "ok": true }))
+        }
+        Request::Screenshot { path } => {
+            let path = path.unwrap_or_else(|| std::env::temp_dir().join("estudio-screenshot.png"));
+            app.request_screenshot(path, Some(reply.clone()));
+            return None;
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn request_json_shapes() {
+        let r: Request = serde_json::from_str(r#"{"method":"apply","params":{"commands":[{"op":"set_tempo","bpm":90}]}}"#).unwrap();
+        assert!(matches!(r, Request::Apply { ref commands } if commands.len() == 1));
+        let r: Request = serde_json::from_str(r#"{"method":"undo"}"#).unwrap();
+        assert!(matches!(r, Request::Undo));
+        let r: Request = serde_json::from_str(r#"{"method":"transport","params":{"action":"play","mode":{"mode":"song"}}}"#).unwrap();
+        assert!(matches!(r, Request::Transport { mode: Some(crate::render::PlayMode::Song), .. }));
+        assert_eq!(Request::Undo.name(), "undo");
+    }
+
+    #[test]
+    fn tcp_roundtrip_and_bad_json() {
+        let port = 47911;
+        let rx = spawn(port, None).unwrap();
+        std::thread::spawn(move || {
+            while let Ok(p) = rx.recv() {
+                let _ = p.reply.send(Ok(serde_json::json!({ "got": p.req.name() })));
+            }
+        });
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        use std::io::{BufRead, BufReader, Write};
+        writeln!(s, r#"{{"id":7,"method":"undo"}}"#).unwrap();
+        writeln!(s, "not json").unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let mut line = String::new();
+        r.read_line(&mut line).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert_eq!(v["id"], 7);
+        assert_eq!(v["result"]["got"], "undo");
+        line.clear();
+        r.read_line(&mut line).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&line).unwrap();
+        assert!(v["error"].as_str().unwrap().contains("petición inválida"));
+    }
+
+    #[test]
+    fn port_in_use_is_reported() {
+        let _hold = std::net::TcpListener::bind(("127.0.0.1", 47912)).unwrap();
+        let e = spawn(47912, None).unwrap_err();
+        assert!(e.contains("47912"), "{e}");
+    }
+}

@@ -112,10 +112,10 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 let accent = super::theme::accent(ctx);
                 match &app.claude_activity {
                     Some((what, t)) if t.elapsed() < Duration::from_secs(3) => {
-                        ui.label(RichText::new(format!("● Claude: {what}")).color(accent));
+                        ui.label(RichText::new(format!("Claude: {what}")).color(accent));
                     }
                     _ => {
-                        ui.label(RichText::new("○ Claude").weak());
+                        ui.label(RichText::new("Claude").weak());
                     }
                 }
                 if let Some(f) = &app.file {

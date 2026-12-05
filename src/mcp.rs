@@ -1,0 +1,217 @@
+//! `estudio mcp`: stdio MCP server (JSON-RPC 2.0) that forwards tool calls to the running app over TCP.
+use crate::settings::Settings;
+use serde_json::{json, Value};
+use std::io::{BufRead, BufReader, Write};
+use std::net::TcpStream;
+use std::time::{Duration, Instant};
+
+const PROTOCOL: &str = "2025-06-18";
+
+const INSTRUCTIONS: &str = "Estudio es un DAW estilo FL Studio que controlas por completo con estas herramientas; el usuario ve cada cambio en directo y puede deshacerlo con Ctrl+Z. \
+Flujo: get_project → apply (lotes de órdenes; cada lote es un paso de deshacer) → transport play → analyze_mix para revisar niveles → export. \
+Usa screenshot para ver la interfaz. Tiempo en ticks: 96 por negra, 24 por paso de 1/16. Nota 60 = C4.";
+
+const APPLY_DOC: &str = r#"Aplica un lote de órdenes al proyecto (todas o ninguna; un paso de deshacer). Devuelve los ids creados en orden.
+Unidades: tiempo en ticks (PPQ 96; 1 paso 1/16 = 24 ticks; 1 compás 4/4 = 384). key MIDI 0..127 (60 = C4). volume lineal 0..2 (0.8 por defecto). pan -1..1. velocity 0..1.
+Órdenes (campo "op"):
+- set_tempo {bpm 20..999} · set_swing {amount 0..1}
+- add_channel {name, instrument, mixer_track?} → id. instrument: {"type":"synth", osc1, osc2 (sine|saw|square|triangle|noise), osc2_detune (semitonos), osc_mix 0..1, attack, decay, release (s), sustain 0..1, cutoff Hz, resonance 0..1, glide} | {"type":"drum","kind":"kick|snare|clap|hat_closed|hat_open|bass808","tune":1,"decay":1} | {"type":"sampler","path":"C:/...wav","root_key":60}. Los drums suenan a su tono con key 60 (bass808 usa la nota real: tócalo con add_notes en keys 24..48).
+- remove_channel {id} · set_channel {id, name?, instrument?, volume?, pan?, mute?, mixer_track?}
+- add_pattern {name, length_steps} → id · remove_pattern {id} · set_pattern {id, name?, length_steps?}
+- toggle_step {pattern, channel, step} (paso del channel rack: nota key 60, 1/16)
+- add_notes {pattern, notes:[{channel, start, len, key, velocity}]} · remove_notes {pattern, channel?, from, to, key?} (borra notas con start en [from,to))
+- add_clip {track 0..7, start, len?, source:{"type":"pattern","pattern":id} | {"type":"audio","path":"...","offset":0}} → id (len por defecto = largo del patrón)
+- move_clip {id, track, start} · remove_clip {id} · set_track {track, name?, mute?}
+- set_mixer {track (0 = master, 1..8), name?, volume?, pan?, mute?, solo?}
+- add_effect {track, effect} · set_effect {track, index, effect} · remove_effect {track, index}. effect: {"type":"eq",low_db,mid_db,high_db (±24)} | {"type":"compressor",threshold_db,ratio,attack_ms,release_ms} | {"type":"reverb",size,mix} | {"type":"delay",time_beats,feedback,mix} | {"type":"distortion",drive,mix} | {"type":"filter","mode":"low_pass|high_pass|band_pass",cutoff,resonance}"#;
+
+fn tool(name: &str, desc: &str, props: Value, required: &[&str]) -> Value {
+    json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": required } })
+}
+
+pub fn tools() -> Value {
+    let mode = json!({ "type": "object", "description": "{\"mode\":\"song\"} o {\"mode\":\"pattern\",\"id\":N}. Por defecto: la canción si hay clips, si no el patrón actual." });
+    json!({ "tools": [
+        tool("get_project", "Estado del proyecto (canales, patrones con notas, playlist, mezclador) y de la interfaz (patrón actual, modo, reproducción).", json!({ "section": { "type": "string", "enum": ["all", "channels", "patterns", "playlist", "mixer"] } }), &[]),
+        tool("apply", APPLY_DOC, json!({ "commands": { "type": "array", "items": { "type": "object" } } }), &["commands"]),
+        tool("undo", "Deshace el último lote.", json!({}), &[]),
+        tool("redo", "Rehace.", json!({}), &[]),
+        tool("list_sounds", "Presets de instrumentos (con sus parámetros), efectos con valores por defecto y samples de las carpetas del usuario.", json!({}), &[]),
+        tool("transport", "Reproducción. action: play|stop|seek|none. mode cambia entre patrón y canción; pattern selecciona el patrón actual.", json!({ "action": { "type": "string", "enum": ["play", "stop", "seek", "none"] }, "tick": { "type": "number" }, "mode": mode, "pattern": { "type": "integer" } }), &["action"]),
+        tool("export", "Exporta a WAV, MP3 o MP4 (según la extensión de path, o format).", json!({ "path": { "type": "string" }, "format": { "type": "string", "enum": ["wav", "mp3", "mp4"] }, "mode": mode }), &["path"]),
+        tool("analyze_mix", "Renderiza y devuelve pico y RMS (dBFS) por pista del mezclador. Úsalo para equilibrar: master con pico ≈ -1 dB, nada a 0.", json!({ "mode": mode }), &[]),
+        tool("save_project", "Guarda el proyecto (.estudio). Sin path usa el archivo actual.", json!({ "path": { "type": "string" } }), &[]),
+        tool("open_project", "Abre un proyecto .estudio.", json!({ "path": { "type": "string" } }), &["path"]),
+        tool("new_project", "Proyecto nuevo (kick, snare, clap, hat, synth y un patrón vacío).", json!({}), &[]),
+        tool("screenshot", "Captura la ventana de la app y la devuelve como imagen.", json!({}), &[]),
+    ] })
+}
+
+/// Sends one request to the app; if it isn't running and `spawn`, launches it and retries for up to 10 s.
+pub fn call(port: u16, method: &str, params: Value, spawn: bool) -> Result<Value, String> {
+    let connect = || TcpStream::connect_timeout(&([127, 0, 0, 1], port).into(), Duration::from_millis(500));
+    let mut stream = match connect() {
+        Ok(s) => s,
+        Err(_) if spawn => {
+            let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+            let mut cmd = std::process::Command::new(exe);
+            #[cfg(windows)]
+            {
+                use std::os::windows::process::CommandExt;
+                cmd.creation_flags(0x0000_0008); // DETACHED_PROCESS
+            }
+            cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
+            cmd.spawn().map_err(|e| format!("No pude abrir Estudio: {e}"))?;
+            let t = Instant::now();
+            loop {
+                std::thread::sleep(Duration::from_millis(500));
+                if let Ok(s) = connect() {
+                    break s;
+                }
+                if t.elapsed() > Duration::from_secs(10) {
+                    return Err(format!("No puedo conectar con Estudio en el puerto {port}"));
+                }
+            }
+        }
+        Err(_) => return Err(format!("No puedo conectar con Estudio en el puerto {port}")),
+    };
+    stream.set_read_timeout(Some(Duration::from_secs(300))).ok();
+    let mut req = json!({ "id": 1, "method": method });
+    if !params.is_null() {
+        req["params"] = params;
+    }
+    writeln!(stream, "{req}").map_err(|e| e.to_string())?;
+    let mut line = String::new();
+    BufReader::new(stream).read_line(&mut line).map_err(|e| format!("sin respuesta de Estudio: {e}"))?;
+    let v: Value = serde_json::from_str(&line).map_err(|e| e.to_string())?;
+    match v.get("error") {
+        Some(e) => Err(e.as_str().unwrap_or("error").to_string()),
+        None => Ok(v["result"].clone()),
+    }
+}
+
+pub fn base64(data: &[u8]) -> String {
+    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut s = String::with_capacity(data.len().div_ceil(3) * 4);
+    for c in data.chunks(3) {
+        let n = (c[0] as u32) << 16 | (*c.get(1).unwrap_or(&0) as u32) << 8 | *c.get(2).unwrap_or(&0) as u32;
+        s.push(T[(n >> 18) as usize & 63] as char);
+        s.push(T[(n >> 12) as usize & 63] as char);
+        s.push(if c.len() > 1 { T[(n >> 6) as usize & 63] as char } else { '=' });
+        s.push(if c.len() > 2 { T[n as usize & 63] as char } else { '=' });
+    }
+    s
+}
+
+fn call_tool(port: u16, name: &str, args: Value, spawn: bool) -> Result<Value, String> {
+    let (method, params) = match name {
+        "save_project" => ("save", args),
+        "open_project" => ("open", args),
+        "new_project" => ("new", Value::Null),
+        "undo" | "redo" | "list_sounds" => (name, Value::Null),
+        "screenshot" => {
+            let r = call(port, "screenshot", json!({}), spawn)?;
+            let path = r["path"].as_str().ok_or("captura sin ruta")?;
+            let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
+            return Ok(json!([{ "type": "image", "data": base64(&bytes), "mimeType": "image/png" }]));
+        }
+        "get_project" | "apply" | "transport" | "export" | "analyze_mix" => (name, args),
+        _ => return Err(format!("herramienta desconocida: {name}")),
+    };
+    let r = call(port, method, params, spawn)?;
+    Ok(json!([{ "type": "text", "text": r.to_string() }]))
+}
+
+/// Handles one JSON-RPC line. `None` for notifications.
+pub fn handle_line(line: &str, port: u16, spawn: bool) -> Option<String> {
+    let v: Value = match serde_json::from_str(line) {
+        Ok(v) => v,
+        Err(e) => return Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": e.to_string() } }).to_string()),
+    };
+    let id = v.get("id").cloned()?;
+    let method = v["method"].as_str().unwrap_or("");
+    let result = match method {
+        "initialize" => json!({
+            "protocolVersion": PROTOCOL,
+            "capabilities": { "tools": {} },
+            "serverInfo": { "name": "estudio", "version": env!("CARGO_PKG_VERSION") },
+            "instructions": INSTRUCTIONS,
+        }),
+        "ping" => json!({}),
+        "tools/list" => tools(),
+        "tools/call" => {
+            let name = v["params"]["name"].as_str().unwrap_or("");
+            let args = v["params"].get("arguments").cloned().unwrap_or(json!({}));
+            match call_tool(port, name, args, spawn) {
+                Ok(content) => json!({ "content": content, "isError": false }),
+                Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
+            }
+        }
+        _ => return Some(json!({ "jsonrpc": "2.0", "id": id, "error": { "code": -32601, "message": format!("método desconocido: {method}") } }).to_string()),
+    };
+    Some(json!({ "jsonrpc": "2.0", "id": id, "result": result }).to_string())
+}
+
+pub fn run() -> std::io::Result<()> {
+    let port = Settings::load().port;
+    let stdin = std::io::stdin();
+    let mut out = std::io::stdout();
+    for line in stdin.lock().lines() {
+        let line = line?;
+        if line.trim().is_empty() {
+            continue;
+        }
+        if let Some(resp) = handle_line(&line, port, true) {
+            writeln!(out, "{resp}")?;
+            out.flush()?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn tools_list_has_all_tools() {
+        let t = tools();
+        let names: Vec<&str> = t["tools"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
+        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot"] {
+            assert!(names.contains(&n), "{n}");
+        }
+        for x in t["tools"].as_array().unwrap() {
+            assert_eq!(x["inputSchema"]["type"], "object");
+        }
+    }
+
+    #[test]
+    fn mcp_initialize_response() {
+        let out = handle_line(r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"1"}}}"#, 1, false).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["id"], 1);
+        assert_eq!(v["result"]["protocolVersion"], "2025-06-18");
+        assert!(v["result"]["capabilities"]["tools"].is_object());
+        assert!(handle_line(r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#, 1, false).is_none());
+        let v: serde_json::Value = serde_json::from_str(&handle_line(r#"{"jsonrpc":"2.0","id":2,"method":"nope"}"#, 1, false).unwrap()).unwrap();
+        assert_eq!(v["error"]["code"], -32601);
+    }
+
+    #[test]
+    fn bridge_reports_unreachable() {
+        let e = call(1, "undo", json!({}), false).unwrap_err();
+        assert!(e.contains("No puedo conectar"), "{e}");
+        let out = handle_line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"undo","arguments":{}}}"#, 1, false).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["result"]["isError"], true);
+    }
+
+    #[test]
+    fn base64_matches_known_vectors() {
+        assert_eq!(base64(b""), "");
+        assert_eq!(base64(b"f"), "Zg==");
+        assert_eq!(base64(b"fo"), "Zm8=");
+        assert_eq!(base64(b"foobar"), "Zm9vYmFy");
+    }
+}

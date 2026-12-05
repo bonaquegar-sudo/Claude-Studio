@@ -8,6 +8,8 @@ mod theme;
 mod toolbar;
 pub mod widgets;
 
+pub use mixer::effect_defaults;
+
 use crate::audio::{Audio, AudioMsg};
 use crate::command::{Command, History};
 use crate::dsp::sampler::SampleCache;
@@ -60,10 +62,11 @@ pub struct App {
     /// Pending screenshot: where to save it, and who to tell.
     shot: Option<(PathBuf, Option<mpsc::Sender<Result<serde_json::Value, String>>>)>,
     frames: u64,
+    requests: Option<mpsc::Receiver<crate::server::Pending>>,
 }
 
 impl App {
-    pub fn new(_cc: &eframe::CreationContext) -> Self {
+    pub fn new(cc: &eframe::CreationContext) -> Self {
         let settings = Settings::load();
         let mut project = Project::new_default();
         project.tempo = settings.default_bpm;
@@ -93,11 +96,21 @@ impl App {
             jobs_rx,
             shot: std::env::var_os("ESTUDIO_SHOT").map(|p| (PathBuf::from(p), None)),
             frames: 0,
+            requests: None,
             settings,
         };
         app.mode = PlayMode::Pattern { id: app.current_pattern };
         app.restart_audio();
         app.refresh_samples();
+        match crate::server::spawn(app.settings.port, Some(cc.egui_ctx.clone())) {
+            Ok(rx) => app.requests = Some(rx),
+            Err(e) => app.notify(e),
+        }
+        if let Some(path) = std::env::args().nth(1).map(PathBuf::from).filter(|p| p.is_file()) {
+            if let Err(e) = app.open(&path) {
+                app.notify(e);
+            }
+        }
         app.sync();
         app
     }
@@ -406,8 +419,22 @@ impl App {
     }
 }
 
+impl App {
+    fn pump_requests(&mut self) {
+        let Some(rx) = self.requests.take() else { return };
+        while let Ok(p) = rx.try_recv() {
+            self.claude_activity = Some((p.req.name().to_string(), Instant::now()));
+            if let Some(r) = crate::server::handle(self, p.req, &p.reply) {
+                let _ = p.reply.send(r);
+            }
+        }
+        self.requests = Some(rx);
+    }
+}
+
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.pump_requests();
         if self.applied_settings.as_ref() != Some(&self.settings) {
             theme::apply(ctx, &self.settings);
             self.applied_settings = Some(self.settings.clone());
