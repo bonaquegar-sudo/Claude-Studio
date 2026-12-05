@@ -66,7 +66,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext) -> Self {
+    pub fn new(cc: &eframe::CreationContext, open: Option<PathBuf>) -> Self {
         let settings = Settings::load();
         let mut project = Project::new_default();
         project.tempo = settings.default_bpm;
@@ -106,7 +106,7 @@ impl App {
             Ok(rx) => app.requests = Some(rx),
             Err(e) => app.notify(e),
         }
-        if let Some(path) = std::env::args().nth(1).map(PathBuf::from).filter(|p| p.is_file()) {
+        if let Some(path) = open {
             if let Err(e) = app.open(&path) {
                 app.notify(e);
             }
@@ -272,6 +272,7 @@ impl App {
         let s = std::fs::read_to_string(path).map_err(|e| format!("no se pudo abrir {}: {e}", path.display()))?;
         let p: Project = serde_json::from_str(&s).map_err(|e| format!("proyecto inválido: {e}"))?;
         self.load_project(p, Some(path.to_path_buf()));
+        self.refresh_samples();
         Ok(())
     }
 
@@ -319,7 +320,11 @@ impl App {
             Format::Mp3 => "mp3",
             Format::Mp4 => "mp4",
         };
-        if let Some(path) = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(format!("beat.{ext}")).save_file() {
+        let mut dlg = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(format!("beat.{ext}"));
+        if let Some(dir) = self.file.as_deref().and_then(Path::parent).map(|d| d.join("exports")).filter(|d| d.is_dir()) {
+            dlg = dlg.set_directory(dir);
+        }
+        if let Some(path) = dlg.save_file() {
             self.export_bg(path, fmt, self.render_mode(), None);
         }
     }
@@ -353,7 +358,8 @@ impl App {
             }
         }
         let mut v = vec![];
-        for d in &self.settings.sample_dirs {
+        let project_samples = self.file.as_deref().map(crate::folder::samples_dir);
+        for d in project_samples.iter().chain(&self.settings.sample_dirs) {
             walk(d, &mut v, 0);
         }
         v.sort();
@@ -413,6 +419,12 @@ impl App {
             return;
         }
         self.last_autosave = Instant::now();
+        if self.file.is_some() {
+            if let Err(e) = self.save(None) {
+                self.notify(e);
+            }
+            return;
+        }
         let path = config_dir().join("autosave.estudio");
         let _ = std::fs::create_dir_all(config_dir());
         let _ = std::fs::write(path, serde_json::to_string(self.project()).unwrap());
@@ -470,7 +482,7 @@ impl eframe::App for App {
         if let Some((msg, t)) = &self.toast {
             if t.elapsed() < Duration::from_secs(5) {
                 egui::Area::new(egui::Id::new("toast")).anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0]).show(ctx, |ui| {
-                    egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(msg.as_str()));
+                    egui::Frame::popup(ui.style()).show(ui, |ui| ui.add(egui::Label::new(msg.as_str()).extend()));
                 });
             } else {
                 self.toast = None;
@@ -519,10 +531,10 @@ fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
     w.write_image_data(img.as_raw()).map_err(|e| e.to_string())
 }
 
-pub fn run() -> eframe::Result {
+pub fn run(open: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 850.0]).with_min_inner_size([900.0, 560.0]).with_title("Estudio"),
         ..Default::default()
     };
-    eframe::run_native("Estudio", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+    eframe::run_native("Estudio", options, Box::new(move |cc| Ok(Box::new(App::new(cc, open)))))
 }

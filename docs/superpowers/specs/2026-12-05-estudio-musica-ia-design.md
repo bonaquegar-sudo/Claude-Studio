@@ -98,6 +98,33 @@ Paleta gris oscura tipo FL; el toque propio es un color de acento distinto
 (configurable) y algún detalle tipográfico. Barra de estado que muestra cuándo
 Claude está ejecutando órdenes.
 
+### Un proyecto = una carpeta (petición del usuario)
+
+Cada canción vive en su propia carpeta y en su propia sesión de Claude Code, sin
+mezclarse con otras. `estudio nuevo <carpeta>` crea:
+
+```
+<carpeta>/
+  proyecto.estudio        el proyecto
+  samples/                sonidos del proyecto (aparecen en el navegador)
+  herramientas/           scripts que Claude crea cuando a la app le falta algo
+  plugins/                reservado para plugins externos (fase VST)
+  exports/                WAV/MP3/MP4 exportados
+  CLAUDE.md               reglas para Claude en esta carpeta
+  .mcp.json               conecta Claude Code con Estudio al abrir la carpeta
+  .claude/skills/estudio-beats/SKILL.md   recetas por género
+```
+
+- Abrir Claude Code en esa carpeta = Claude conectado a esa canción. El puente
+  MCP abre el `proyecto.estudio` de su carpeta (guardando antes el que hubiera
+  abierto) y la app autoguarda en ese archivo.
+- "Si la app no tiene la herramienta, créala": Claude escribe scripts en
+  `herramientas/` (con su propio entorno, p. ej. `.venv` de Python) que generan
+  sonidos, MIDI o cálculos, y carga el resultado con las órdenes (`sampler`,
+  `add_notes`…). Todo queda dentro de la carpeta.
+- Plugins VST/CLAP externos: fase propia (alojar plugins es un subsistema
+  grande); se instalarán en `plugins/` de cada carpeta.
+
 ### Ajustes
 
 Tema y colores (acento, fondo, colores de clip), escala de la UI y fuente,
@@ -130,7 +157,8 @@ el audio con una imagen fija o forma de onda.
    + mezclador + guardar/abrir + exportar + conexión MCP + skill de géneros.
 2. **Pulido:** Ajustes completos, temas, atajos, automatización, más efectos y
    presets.
-3. **Inteligencia:** importar canción, detectar BPM y tonalidad, separar pistas
+3. **Plugins externos:** alojar VST3/CLAP desde `plugins/` de cada carpeta.
+4. **Inteligencia:** importar canción, detectar BPM y tonalidad, separar pistas
    (modelo tipo Demucs), remix por género.
 
 ## Decisiones tomadas por Claude (corregibles)

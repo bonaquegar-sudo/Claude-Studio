@@ -3,6 +3,7 @@ use crate::settings::Settings;
 use serde_json::{json, Value};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 const PROTOCOL: &str = "2025-06-18";
@@ -55,6 +56,9 @@ pub fn call(port: u16, method: &str, params: Value, spawn: bool) -> Result<Value
         Err(_) if spawn => {
             let exe = std::env::current_exe().map_err(|e| e.to_string())?;
             let mut cmd = std::process::Command::new(exe);
+            if let Some(f) = folder_project() {
+                cmd.arg(f);
+            }
             #[cfg(windows)]
             {
                 use std::os::windows::process::CommandExt;
@@ -88,6 +92,33 @@ pub fn call(port: u16, method: &str, params: Value, spawn: bool) -> Result<Value
         Some(e) => Err(e.as_str().unwrap_or("error").to_string()),
         None => Ok(v["result"].clone()),
     }
+}
+
+fn same_path(a: &str, b: &Path) -> bool {
+    let norm = |p: &Path| {
+        let s = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().replace('\\', "/");
+        s.trim_start_matches("//?/").to_lowercase()
+    };
+    norm(Path::new(a)) == norm(b)
+}
+
+/// Makes the app show this folder's project: saves whatever else was open, then opens `file`.
+pub fn ensure_project(port: u16, file: &Path, spawn: bool) -> Result<(), String> {
+    let r = call(port, "get_project", json!({ "section": "mixer" }), spawn)?;
+    let current = r["ui"]["file"].as_str();
+    if current.is_some_and(|c| same_path(c, file)) {
+        return Ok(());
+    }
+    if current.is_some() {
+        call(port, "save", json!({}), false)?;
+    }
+    call(port, "open", json!({ "path": file }), false).map(|_| ())
+}
+
+/// The project of the folder Claude Code runs in, if this is a project folder.
+fn folder_project() -> Option<std::path::PathBuf> {
+    let f = std::env::current_dir().ok()?.join(crate::folder::PROJECT_FILE);
+    f.is_file().then_some(f)
 }
 
 pub fn base64(data: &[u8]) -> String {
@@ -154,12 +185,20 @@ pub fn handle_line(line: &str, port: u16, spawn: bool) -> Option<String> {
 
 pub fn run() -> std::io::Result<()> {
     let port = Settings::load().port;
+    let mut synced = false;
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     for line in stdin.lock().lines() {
         let line = line?;
         if line.trim().is_empty() {
             continue;
+        }
+        if !synced && line.contains("\"tools/call\"") {
+            if let Some(f) = folder_project() {
+                synced = ensure_project(port, &f, true).is_ok();
+            } else {
+                synced = true;
+            }
         }
         if let Some(resp) = handle_line(&line, port, true) {
             writeln!(out, "{resp}")?;
@@ -205,6 +244,39 @@ mod tests {
         let out = handle_line(r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"undo","arguments":{}}}"#, 1, false).unwrap();
         let v: serde_json::Value = serde_json::from_str(&out).unwrap();
         assert_eq!(v["result"]["isError"], true);
+    }
+
+    fn fake_app(port: u16, current: Option<&str>) -> std::sync::mpsc::Receiver<&'static str> {
+        let rx = crate::server::spawn(port, None).unwrap();
+        let (tx, seen) = std::sync::mpsc::channel();
+        let current = current.map(String::from);
+        std::thread::spawn(move || {
+            while let Ok(p) = rx.recv() {
+                let name = p.req.name();
+                let _ = tx.send(name);
+                let r = if name == "get_project" { json!({ "ui": { "file": current } }) } else { json!({}) };
+                let _ = p.reply.send(Ok(r));
+            }
+        });
+        seen
+    }
+
+    #[test]
+    fn bridge_switches_app_to_folder_project() {
+        let seen = fake_app(47913, Some("C:/otra/proyecto.estudio"));
+        ensure_project(47913, Path::new("C:/cancion/proyecto.estudio"), false).unwrap();
+        let got: Vec<&str> = seen.try_iter().collect();
+        assert_eq!(got, ["get_project", "save", "open"]);
+    }
+
+    #[test]
+    fn bridge_leaves_same_project_alone() {
+        let seen = fake_app(47914, Some("C:/cancion/proyecto.estudio"));
+        ensure_project(47914, Path::new("C:/cancion/proyecto.estudio"), false).unwrap();
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["get_project"]);
+        let seen = fake_app(47915, None);
+        ensure_project(47915, Path::new("C:/cancion/proyecto.estudio"), false).unwrap();
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["get_project", "open"]);
     }
 
     #[test]

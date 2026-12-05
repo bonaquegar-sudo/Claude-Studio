@@ -1,0 +1,32 @@
+# Proyecto musical de Estudio
+
+Esta carpeta es **una canción**. Aquí trabajas con Estudio (el DAW estilo FL Studio) a través de sus herramientas MCP (`estudio`). El usuario ve en directo todo lo que haces y puede deshacerlo con Ctrl+Z.
+
+## Carpeta
+
+- `proyecto.estudio`: el proyecto. Estudio lo abre al conectarte y lo autoguarda. Guárdalo con `save_project` al terminar cada parte.
+- `samples/`: sonidos de esta canción. Lo que pongas aquí aparece en el navegador de la app. Cárgalo con `add_channel` y `{"type":"sampler","path":"<ruta absoluta>"}`.
+- `herramientas/`: tus propias herramientas (ver más abajo).
+- `plugins/`: reservado para plugins externos.
+- `exports/`: exporta aquí (`export` con `path` en esta carpeta).
+
+Todo lo que crees o instales para esta canción va **dentro de esta carpeta**. No toques otras carpetas ni instales nada a nivel global.
+
+## Cómo trabajar
+
+1. `get_project` y `list_sounds` para ver qué hay.
+2. Sigue el skill `estudio-beats` para el género que te pidan.
+3. Construye por partes con `apply`: un lote por sección (batería, bajo, acordes, melodía, arreglo). Cada lote es un paso de deshacer.
+4. `transport` play para que el usuario lo escuche, y `screenshot` si necesitas ver la interfaz.
+5. `analyze_mix`: el pico del master debe quedar cerca de -1 dB, sin pistas por encima de 0. Ajusta con `set_mixer` y `set_channel`.
+6. `save_project` y, si te lo piden, `export` a `exports/`.
+
+## Si a Estudio le falta algo: crea la herramienta
+
+Si te piden algo que la app no tiene (otro tipo de sonido, trocear un loop, generar una progresión o un groove humanizado, convertir un MIDI, procesar un audio…), **no digas que no se puede**:
+
+1. Escribe un script en `herramientas/` (Python recomendado). Si necesitas librerías, crea un entorno propio: `python -m venv herramientas/.venv` e instálalas ahí.
+2. El script produce algo que Estudio entiende:
+   - un WAV en `samples/` → `add_channel` sampler o `add_clip` de audio;
+   - notas/órdenes en JSON → `apply`.
+3. Deja una línea en `herramientas/LEEME.md` explicando qué hace cada herramienta, para reutilizarla.
