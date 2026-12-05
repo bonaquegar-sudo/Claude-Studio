@@ -374,7 +374,6 @@ impl Renderer {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::project::*;
 
     const SR: u32 = 44100;
 

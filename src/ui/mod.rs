@@ -48,6 +48,8 @@ pub struct App {
     /// Piano roll: snap in ticks and length of the last drawn note.
     pub pr_snap: u32,
     pub pr_len: u32,
+    pr_drag: Option<piano_roll::Drag>,
+    pr_scrolled_for: Option<u32>,
     /// Playlist zoom, pixels per beat.
     pub pl_zoom: f32,
     pub mixer_sel: usize,
@@ -81,6 +83,8 @@ impl App {
             last_sent_version: u64::MAX,
             pr_snap: crate::project::STEP,
             pr_len: crate::project::STEP,
+            pr_drag: None,
+            pr_scrolled_for: None,
             pl_zoom: 24.0,
             mixer_sel: 1,
             applied_settings: None,
