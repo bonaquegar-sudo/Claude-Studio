@@ -77,6 +77,10 @@ impl SampleVoice {
         let rate = 2f64.powf((key as f64 - root_key as f64) / 12.0) * s.sr as f64 / sr as f64;
         SampleVoice { s, pos: 0.0, rate, gain: velocity }
     }
+    /// Jump ahead by `frames` output frames (start an audio clip mid-way).
+    pub fn skip(&mut self, frames: f64) {
+        self.pos += frames * self.rate;
+    }
     pub fn next(&mut self) -> f32 {
         let i = self.pos as usize;
         let d = &self.s.data;
