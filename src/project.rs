@@ -254,3 +254,28 @@ impl Project {
         self.channels.iter().find(|c| c.id == id)
     }
 }
+
+/// Built-in instrument presets shown in the browser and to Claude.
+pub fn presets() -> Vec<(&'static str, Instrument)> {
+    let drum = |kind, tune, decay| Instrument::Drum { kind, tune, decay };
+    let synth = |p: SynthParams| Instrument::Synth(p);
+    let d = SynthParams::default();
+    vec![
+        ("Kick", drum(DrumKind::Kick, 1.0, 1.0)),
+        ("Kick Boom", drum(DrumKind::Kick, 0.8, 2.0)),
+        ("Snare", drum(DrumKind::Snare, 1.0, 1.0)),
+        ("Snare Tight", drum(DrumKind::Snare, 1.3, 0.6)),
+        ("Clap", drum(DrumKind::Clap, 1.0, 1.0)),
+        ("Hat Cerrado", drum(DrumKind::HatClosed, 1.0, 1.0)),
+        ("Hat Abierto", drum(DrumKind::HatOpen, 1.0, 1.0)),
+        ("808", drum(DrumKind::Bass808, 1.0, 1.0)),
+        ("808 Largo", drum(DrumKind::Bass808, 1.0, 2.5)),
+        ("Synth Saw", synth(d.clone())),
+        ("Pad", synth(SynthParams { osc1: Wave::Saw, osc2: Wave::Saw, osc2_detune: 0.12, osc_mix: 0.5, attack: 0.6, decay: 1.0, sustain: 0.8, release: 1.5, cutoff: 1800.0, ..d.clone() })),
+        ("Bajo", synth(SynthParams { osc1: Wave::Square, osc2: Wave::Saw, osc2_detune: -12.0, osc_mix: 0.3, attack: 0.002, decay: 0.2, sustain: 0.7, release: 0.1, cutoff: 700.0, resonance: 0.3, ..d.clone() })),
+        ("Lead", synth(SynthParams { osc1: Wave::Square, osc2: Wave::Saw, osc2_detune: 0.1, osc_mix: 0.5, attack: 0.01, decay: 0.2, sustain: 0.8, release: 0.2, cutoff: 5000.0, resonance: 0.3, ..d.clone() })),
+        ("Keys", synth(SynthParams { osc1: Wave::Triangle, osc2: Wave::Sine, osc2_detune: 12.0, osc_mix: 0.3, attack: 0.005, decay: 0.8, sustain: 0.3, release: 0.4, cutoff: 4000.0, ..d.clone() })),
+        ("Pluck", synth(SynthParams { osc1: Wave::Saw, osc2: Wave::Square, osc_mix: 0.3, attack: 0.001, decay: 0.25, sustain: 0.0, release: 0.2, cutoff: 2500.0, resonance: 0.4, ..d.clone() })),
+        ("Sub", synth(SynthParams { osc1: Wave::Sine, osc2: Wave::Sine, osc2_detune: 0.0, osc_mix: 0.0, attack: 0.005, decay: 0.1, sustain: 1.0, release: 0.15, cutoff: 400.0, ..d })),
+    ]
+}

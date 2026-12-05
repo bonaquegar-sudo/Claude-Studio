@@ -302,14 +302,26 @@ impl History {
     /// Applies all commands or none; one undo step.
     // ponytail: undo keeps whole-project clones; switch to diffs if projects get huge.
     pub fn apply_batch(&mut self, cmds: Vec<Command>) -> Result<Vec<Option<u32>>, String> {
+        self.run(cmds, false)
+    }
+
+    /// Like `apply_batch` but folds into the previous undo step (continuous drags).
+    pub fn apply_merge(&mut self, cmds: Vec<Command>) -> Result<Vec<Option<u32>>, String> {
+        self.run(cmds, true)
+    }
+
+    fn run(&mut self, cmds: Vec<Command>, merge: bool) -> Result<Vec<Option<u32>>, String> {
         let mut next = self.project.clone();
         let mut ids = Vec::with_capacity(cmds.len());
         for (i, c) in cmds.into_iter().enumerate() {
             ids.push(apply(&mut next, c).map_err(|e| format!("orden {i}: {e}"))?);
         }
-        self.undo.push(std::mem::replace(&mut self.project, next));
-        if self.undo.len() > self.limit {
-            self.undo.remove(0);
+        let prev = std::mem::replace(&mut self.project, next);
+        if !merge || self.undo.is_empty() {
+            self.undo.push(prev);
+            if self.undo.len() > self.limit {
+                self.undo.remove(0);
+            }
         }
         self.redo.clear();
         self.version += 1;
@@ -444,6 +456,26 @@ mod tests {
         let ch = kick(&p);
         let bad = Note { channel: ch, start: 0, len: 24, key: 200, velocity: 1.0 };
         assert!(apply(&mut p, Command::AddNotes { pattern: pat, notes: vec![bad] }).is_err());
+    }
+
+    #[test]
+    fn merged_batches_share_one_undo_step() {
+        let mut h = History::new(Project::new_default(), 100);
+        h.apply_batch(vec![Command::SetTempo { bpm: 100.0 }]).unwrap();
+        h.apply_merge(vec![Command::SetTempo { bpm: 110.0 }]).unwrap();
+        h.apply_merge(vec![Command::SetTempo { bpm: 120.0 }]).unwrap();
+        assert_eq!(h.project.tempo, 120.0);
+        assert!(h.undo());
+        assert_eq!(h.project.tempo, 140.0);
+    }
+
+    #[test]
+    fn presets_are_valid_channels() {
+        let mut p = Project::new_default();
+        assert!(presets().len() >= 10);
+        for (name, inst) in presets() {
+            apply(&mut p, Command::AddChannel { name: name.into(), instrument: inst, mixer_track: None }).unwrap();
+        }
     }
 
     #[test]

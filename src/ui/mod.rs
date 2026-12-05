@@ -1,0 +1,497 @@
+mod browser;
+mod channel_rack;
+mod mixer;
+mod piano_roll;
+mod playlist;
+mod settings_window;
+mod theme;
+mod toolbar;
+pub mod widgets;
+
+use crate::audio::{Audio, AudioMsg};
+use crate::command::{Command, History};
+use crate::dsp::sampler::SampleCache;
+use crate::export::{self, Format};
+use crate::project::{ClipSource, Instrument, Project};
+use crate::render::{Meter, PlayMode};
+use crate::settings::{config_dir, Settings};
+use eframe::egui;
+use std::path::{Path, PathBuf};
+use std::sync::{mpsc, Arc};
+use std::time::{Duration, Instant};
+
+#[derive(Default)]
+pub struct Windows {
+    pub channel_rack: bool,
+    /// Channel being edited.
+    pub piano_roll: Option<u32>,
+    pub mixer: bool,
+    pub settings: bool,
+    /// Channel whose instrument panel is open.
+    pub instrument: Option<u32>,
+}
+
+pub struct App {
+    pub history: History,
+    pub settings: Settings,
+    pub audio: Option<Audio>,
+    pub samples: Arc<SampleCache>,
+    pub file: Option<PathBuf>,
+    pub current_pattern: u32,
+    pub mode: PlayMode,
+    pub windows: Windows,
+    pub claude_activity: Option<(String, Instant)>,
+    pub toast: Option<(String, Instant)>,
+    pub meters: Vec<Meter>,
+    pub sample_files: Vec<PathBuf>,
+    pub last_sent_version: u64,
+    /// Piano roll: snap in ticks and length of the last drawn note.
+    pub pr_snap: u32,
+    pub pr_len: u32,
+    /// Playlist zoom, pixels per beat.
+    pub pl_zoom: f32,
+    pub mixer_sel: usize,
+    applied_settings: Option<Settings>,
+    last_autosave: Instant,
+    jobs_tx: mpsc::Sender<String>,
+    jobs_rx: mpsc::Receiver<String>,
+    /// Pending screenshot: where to save it, and who to tell.
+    shot: Option<(PathBuf, Option<mpsc::Sender<Result<serde_json::Value, String>>>)>,
+    frames: u64,
+}
+
+impl App {
+    pub fn new(_cc: &eframe::CreationContext) -> Self {
+        let settings = Settings::load();
+        let mut project = Project::new_default();
+        project.tempo = settings.default_bpm;
+        let (jobs_tx, jobs_rx) = mpsc::channel();
+        let mut app = App {
+            current_pattern: project.patterns[0].id,
+            history: History::new(project, settings.undo_limit),
+            audio: None,
+            samples: Arc::default(),
+            file: None,
+            mode: PlayMode::Song,
+            windows: Windows { channel_rack: true, ..Default::default() },
+            claude_activity: None,
+            toast: None,
+            meters: vec![],
+            sample_files: vec![],
+            last_sent_version: u64::MAX,
+            pr_snap: crate::project::STEP,
+            pr_len: crate::project::STEP,
+            pl_zoom: 24.0,
+            mixer_sel: 1,
+            applied_settings: None,
+            last_autosave: Instant::now(),
+            jobs_tx,
+            jobs_rx,
+            shot: std::env::var_os("ESTUDIO_SHOT").map(|p| (PathBuf::from(p), None)),
+            frames: 0,
+            settings,
+        };
+        app.mode = PlayMode::Pattern { id: app.current_pattern };
+        app.restart_audio();
+        app.refresh_samples();
+        app.sync();
+        app
+    }
+
+    pub fn project(&self) -> &Project {
+        &self.history.project
+    }
+
+    pub fn notify(&mut self, msg: impl Into<String>) {
+        self.toast = Some((msg.into(), Instant::now()));
+    }
+
+    pub fn restart_audio(&mut self) {
+        self.audio = None;
+        match Audio::start(&self.settings) {
+            Ok(a) => self.audio = Some(a),
+            Err(e) => self.notify(format!("Audio: {e}")),
+        }
+        self.last_sent_version = u64::MAX;
+        self.sync();
+        self.send(AudioMsg::Mode(self.mode));
+    }
+
+    fn send(&self, m: AudioMsg) {
+        if let Some(a) = &self.audio {
+            let _ = a.tx.send(m);
+        }
+    }
+
+    /// The ONLY way the UI changes the project.
+    pub fn exec(&mut self, cmds: Vec<Command>) -> Result<Vec<Option<u32>>, String> {
+        let r = self.history.apply_batch(cmds);
+        self.after(r)
+    }
+
+    /// For continuous gestures: the first change of a drag opens an undo step, the rest fold into it.
+    pub fn exec_drag(&mut self, cmds: Vec<Command>, resp: &egui::Response) -> Result<Vec<Option<u32>>, String> {
+        let r = if resp.dragged() && !resp.drag_started() { self.history.apply_merge(cmds) } else { self.history.apply_batch(cmds) };
+        self.after(r)
+    }
+
+    fn after(&mut self, r: Result<Vec<Option<u32>>, String>) -> Result<Vec<Option<u32>>, String> {
+        match &r {
+            Ok(_) => self.sync(),
+            Err(e) => self.notify(e.clone()),
+        }
+        r
+    }
+
+    pub fn undo(&mut self) {
+        if self.history.undo() {
+            self.fix_selection();
+            self.sync();
+        }
+    }
+
+    pub fn redo(&mut self) {
+        if self.history.redo() {
+            self.fix_selection();
+            self.sync();
+        }
+    }
+
+    fn fix_selection(&mut self) {
+        if self.project().pattern(self.current_pattern).is_none() {
+            if let Some(p) = self.project().patterns.first() {
+                self.current_pattern = p.id;
+            }
+        }
+        if let PlayMode::Pattern { .. } = self.mode {
+            self.set_mode(PlayMode::Pattern { id: self.current_pattern });
+        }
+    }
+
+    /// Pushes the current project (and any newly referenced samples) to the audio thread.
+    pub fn sync(&mut self) {
+        if self.history.version == self.last_sent_version {
+            return;
+        }
+        self.last_sent_version = self.history.version;
+        let p = &self.history.project;
+        let paths: Vec<PathBuf> = p
+            .channels
+            .iter()
+            .filter_map(|c| match &c.instrument {
+                Instrument::Sampler { path, .. } => Some(path.clone()),
+                _ => None,
+            })
+            .chain(p.clips.iter().filter_map(|c| match &c.source {
+                ClipSource::Audio { path, .. } => Some(path.clone()),
+                _ => None,
+            }))
+            .filter(|path| self.samples.get(path).is_none())
+            .collect();
+        let mut errors = vec![];
+        if !paths.is_empty() {
+            let cache = Arc::make_mut(&mut self.samples);
+            for path in paths {
+                if let Err(e) = cache.ensure(&path) {
+                    errors.push(e);
+                }
+            }
+        }
+        if let Some(e) = errors.pop() {
+            self.notify(e);
+        }
+        self.send(AudioMsg::Project(Arc::new(self.history.project.clone()), self.samples.clone()));
+    }
+
+    pub fn set_mode(&mut self, m: PlayMode) {
+        self.mode = m;
+        self.send(AudioMsg::Mode(m));
+    }
+
+    pub fn playing(&self) -> bool {
+        self.audio.as_ref().is_some_and(|a| a.status.playing())
+    }
+
+    pub fn tick(&self) -> f64 {
+        self.audio.as_ref().map_or(0.0, |a| a.status.tick())
+    }
+
+    pub fn play(&mut self) {
+        self.send(AudioMsg::Mode(self.mode));
+        self.send(AudioMsg::Play);
+    }
+
+    pub fn stop(&mut self) {
+        self.send(AudioMsg::Stop);
+        self.send(AudioMsg::Seek(0.0));
+    }
+
+    pub fn seek(&mut self, tick: f64) {
+        self.send(AudioMsg::Seek(tick));
+    }
+
+    pub fn toggle_play(&mut self) {
+        if self.playing() { self.stop() } else { self.play() }
+    }
+
+    pub fn new_project(&mut self) {
+        let mut p = Project::new_default();
+        p.tempo = self.settings.default_bpm;
+        self.load_project(p, None);
+    }
+
+    fn load_project(&mut self, p: Project, file: Option<PathBuf>) {
+        self.stop();
+        self.current_pattern = p.patterns.first().map_or(0, |p| p.id);
+        self.history.replace(p);
+        self.file = file;
+        self.windows.piano_roll = None;
+        self.windows.instrument = None;
+        self.set_mode(PlayMode::Pattern { id: self.current_pattern });
+        self.sync();
+    }
+
+    pub fn open(&mut self, path: &Path) -> Result<(), String> {
+        let s = std::fs::read_to_string(path).map_err(|e| format!("no se pudo abrir {}: {e}", path.display()))?;
+        let p: Project = serde_json::from_str(&s).map_err(|e| format!("proyecto inválido: {e}"))?;
+        self.load_project(p, Some(path.to_path_buf()));
+        Ok(())
+    }
+
+    /// Saves to `path`, or the current file. Returns where it went.
+    pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, String> {
+        let path = path.map(Path::to_path_buf).or_else(|| self.file.clone()).ok_or("sin ruta para guardar")?;
+        let path = if path.extension().is_none() { path.with_extension("estudio") } else { path };
+        let s = serde_json::to_string_pretty(self.project()).unwrap();
+        std::fs::write(&path, s).map_err(|e| format!("no se pudo guardar {}: {e}", path.display()))?;
+        self.file = Some(path.clone());
+        Ok(path)
+    }
+
+    pub fn save_dialog(&mut self, force_dialog: bool) {
+        let path = if force_dialog || self.file.is_none() {
+            match rfd::FileDialog::new().add_filter("Proyecto Estudio", &["estudio"]).save_file() {
+                Some(p) => Some(p),
+                None => return,
+            }
+        } else {
+            None
+        };
+        match self.save(path.as_deref()) {
+            Ok(p) => self.notify(format!("Guardado en {}", p.display())),
+            Err(e) => self.notify(e),
+        }
+    }
+
+    pub fn open_dialog(&mut self) {
+        if let Some(p) = rfd::FileDialog::new().add_filter("Proyecto Estudio", &["estudio"]).pick_file() {
+            if let Err(e) = self.open(&p) {
+                self.notify(e);
+            }
+        }
+    }
+
+    /// Mode for export/analysis: the song if it has clips, else the current pattern.
+    pub fn render_mode(&self) -> PlayMode {
+        if self.project().clips.is_empty() { PlayMode::Pattern { id: self.current_pattern } } else { PlayMode::Song }
+    }
+
+    pub fn export_dialog(&mut self, fmt: Format) {
+        let ext = match fmt {
+            Format::Wav => "wav",
+            Format::Mp3 => "mp3",
+            Format::Mp4 => "mp4",
+        };
+        if let Some(path) = rfd::FileDialog::new().add_filter(ext, &[ext]).set_file_name(format!("beat.{ext}")).save_file() {
+            self.export_bg(path, fmt, self.render_mode(), None);
+        }
+    }
+
+    /// Exports on a worker thread; `reply` (if any) receives the result too.
+    pub fn export_bg(&mut self, path: PathBuf, fmt: Format, mode: PlayMode, reply: Option<mpsc::Sender<Result<serde_json::Value, String>>>) {
+        let (p, s, ff, tx) = (self.project().clone(), self.samples.clone(), self.settings.ffmpeg_path.clone(), self.jobs_tx.clone());
+        self.notify("Exportando…");
+        std::thread::spawn(move || {
+            let r = export::export(&p, s, mode, &path, fmt, &ff);
+            let _ = tx.send(match &r {
+                Ok(()) => format!("Exportado: {}", path.display()),
+                Err(e) => e.clone(),
+            });
+            if let Some(reply) = reply {
+                let _ = reply.send(r.map(|_| serde_json::json!({ "path": path })));
+            }
+        });
+    }
+
+    pub fn refresh_samples(&mut self) {
+        fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
+            let Ok(rd) = std::fs::read_dir(dir) else { return };
+            for e in rd.flatten() {
+                let p = e.path();
+                if p.is_dir() && depth < 6 {
+                    walk(&p, out, depth + 1);
+                } else if p.extension().and_then(|x| x.to_str()).is_some_and(|x| ["wav", "mp3", "flac", "ogg", "aif", "aiff"].contains(&x.to_ascii_lowercase().as_str())) {
+                    out.push(p);
+                }
+            }
+        }
+        let mut v = vec![];
+        for d in &self.settings.sample_dirs {
+            walk(d, &mut v, 0);
+        }
+        v.sort();
+        self.sample_files = v;
+    }
+
+    fn shortcuts(&mut self, ctx: &egui::Context) {
+        use egui::{Key, Modifiers};
+        if ctx.wants_keyboard_input() {
+            return;
+        }
+        let (space, undo, redo, redo2, save, f5, f6, f7, f9) = ctx.input_mut(|i| {
+            (
+                i.consume_key(Modifiers::NONE, Key::Space),
+                i.consume_key(Modifiers::COMMAND, Key::Z),
+                i.consume_key(Modifiers::COMMAND, Key::Y),
+                i.consume_key(Modifiers::COMMAND | Modifiers::SHIFT, Key::Z),
+                i.consume_key(Modifiers::COMMAND, Key::S),
+                i.consume_key(Modifiers::NONE, Key::F5),
+                i.consume_key(Modifiers::NONE, Key::F6),
+                i.consume_key(Modifiers::NONE, Key::F7),
+                i.consume_key(Modifiers::NONE, Key::F9),
+            )
+        });
+        if space {
+            self.toggle_play();
+        }
+        if undo {
+            self.undo();
+        }
+        if redo || redo2 {
+            self.redo();
+        }
+        if save {
+            self.save_dialog(false);
+        }
+        if f5 {
+            self.set_mode(PlayMode::Song);
+        }
+        if f6 {
+            self.windows.channel_rack = !self.windows.channel_rack;
+        }
+        if f7 {
+            self.windows.piano_roll = match self.windows.piano_roll {
+                Some(_) => None,
+                None => self.project().channels.first().map(|c| c.id),
+            };
+        }
+        if f9 {
+            self.windows.mixer = !self.windows.mixer;
+        }
+    }
+
+    fn autosave(&mut self) {
+        let mins = self.settings.autosave_minutes;
+        if mins == 0 || self.last_autosave.elapsed() < Duration::from_secs(mins as u64 * 60) {
+            return;
+        }
+        self.last_autosave = Instant::now();
+        let path = config_dir().join("autosave.estudio");
+        let _ = std::fs::create_dir_all(config_dir());
+        let _ = std::fs::write(path, serde_json::to_string(self.project()).unwrap());
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        if self.applied_settings.as_ref() != Some(&self.settings) {
+            theme::apply(ctx, &self.settings);
+            self.applied_settings = Some(self.settings.clone());
+        }
+        while let Ok(msg) = self.jobs_rx.try_recv() {
+            self.notify(msg);
+        }
+        if let Some(a) = &self.audio {
+            let m = a.status.take_meters();
+            if !m.is_empty() {
+                self.meters = m;
+            }
+        }
+        self.shortcuts(ctx);
+        self.autosave();
+
+        toolbar::show(self, ctx);
+        browser::show(self, ctx);
+        egui::CentralPanel::default().show(ctx, |ui| playlist::show(self, ui));
+        if self.windows.channel_rack {
+            channel_rack::show(self, ctx);
+        }
+        channel_rack::instrument_window(self, ctx);
+        if self.windows.piano_roll.is_some() {
+            piano_roll::show(self, ctx);
+        }
+        if self.windows.mixer {
+            mixer::show(self, ctx);
+        }
+        if self.windows.settings {
+            settings_window::show(self, ctx);
+        }
+        if let Some((msg, t)) = &self.toast {
+            if t.elapsed() < Duration::from_secs(5) {
+                egui::Area::new(egui::Id::new("toast")).anchor(egui::Align2::RIGHT_BOTTOM, [-12.0, -12.0]).show(ctx, |ui| {
+                    egui::Frame::popup(ui.style()).show(ui, |ui| ui.label(msg.as_str()));
+                });
+            } else {
+                self.toast = None;
+            }
+        }
+        self.frames += 1;
+        self.handle_screenshot(ctx);
+        // Keep meters and playhead moving.
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+}
+
+impl App {
+    /// Asks for a screenshot of the window, saved as PNG to `path`.
+    pub fn request_screenshot(&mut self, path: PathBuf, reply: Option<mpsc::Sender<Result<serde_json::Value, String>>>) {
+        self.shot = Some((path, reply));
+    }
+
+    fn handle_screenshot(&mut self, ctx: &egui::Context) {
+        let image = ctx.input(|i| {
+            i.raw.events.iter().find_map(|e| match e {
+                egui::Event::Screenshot { image, .. } => Some(image.clone()),
+                _ => None,
+            })
+        });
+        if let Some(img) = image {
+            let Some((path, reply)) = self.shot.take() else { return };
+            let r = save_png(&path, &img).map(|_| serde_json::json!({ "path": path }));
+            if let Some(tx) = reply {
+                let _ = tx.send(r);
+            } else if std::env::var_os("ESTUDIO_SHOT").is_some() {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+            }
+        } else if self.shot.is_some() && self.frames > 30 && self.frames % 10 == 0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::Screenshot(Default::default()));
+        }
+    }
+}
+
+fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
+    let f = std::fs::File::create(path).map_err(|e| e.to_string())?;
+    let mut enc = png::Encoder::new(std::io::BufWriter::new(f), img.size[0] as u32, img.size[1] as u32);
+    enc.set_color(png::ColorType::Rgba);
+    enc.set_depth(png::BitDepth::Eight);
+    let mut w = enc.write_header().map_err(|e| e.to_string())?;
+    w.write_image_data(img.as_raw()).map_err(|e| e.to_string())
+}
+
+pub fn run() -> eframe::Result {
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 850.0]).with_min_inner_size([900.0, 560.0]).with_title("Estudio"),
+        ..Default::default()
+    };
+    eframe::run_native("Estudio", options, Box::new(|cc| Ok(Box::new(App::new(cc)))))
+}

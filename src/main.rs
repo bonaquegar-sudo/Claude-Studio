@@ -5,5 +5,8 @@ mod export;
 mod project;
 mod render;
 mod settings;
+mod ui;
 
-fn main() {}
+fn main() -> eframe::Result {
+    ui::run()
+}
