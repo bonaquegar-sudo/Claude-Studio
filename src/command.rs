@@ -1,0 +1,459 @@
+use crate::project::*;
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case")]
+pub enum Command {
+    SetTempo { bpm: f32 },
+    SetSwing { amount: f32 },
+    AddChannel { name: String, instrument: Instrument, mixer_track: Option<usize> },
+    RemoveChannel { id: u32 },
+    SetChannel {
+        id: u32,
+        name: Option<String>,
+        instrument: Option<Instrument>,
+        volume: Option<f32>,
+        pan: Option<f32>,
+        mute: Option<bool>,
+        mixer_track: Option<usize>,
+    },
+    AddPattern { name: String, length_steps: u32 },
+    RemovePattern { id: u32 },
+    SetPattern { id: u32, name: Option<String>, length_steps: Option<u32> },
+    ToggleStep { pattern: u32, channel: u32, step: u32 },
+    AddNotes { pattern: u32, notes: Vec<Note> },
+    RemoveNotes { pattern: u32, channel: Option<u32>, from: u32, to: u32, key: Option<u8> },
+    AddClip { track: usize, start: u32, len: Option<u32>, source: ClipSource },
+    MoveClip { id: u32, track: usize, start: u32 },
+    RemoveClip { id: u32 },
+    SetMixer {
+        track: usize,
+        name: Option<String>,
+        volume: Option<f32>,
+        pan: Option<f32>,
+        mute: Option<bool>,
+        solo: Option<bool>,
+    },
+    AddEffect { track: usize, effect: Effect },
+    SetEffect { track: usize, index: usize, effect: Effect },
+    RemoveEffect { track: usize, index: usize },
+}
+
+pub const STEP_VELOCITY: f32 = 0.8;
+
+fn range(name: &str, v: f32, lo: f32, hi: f32) -> Result<f32, String> {
+    if v.is_finite() && (lo..=hi).contains(&v) {
+        Ok(v)
+    } else {
+        Err(format!("{name} {v} fuera de rango ({lo}..{hi})"))
+    }
+}
+
+fn channel_idx(p: &Project, id: u32) -> Result<usize, String> {
+    p.channels.iter().position(|c| c.id == id).ok_or(format!("canal {id} no existe"))
+}
+
+fn pattern_idx(p: &Project, id: u32) -> Result<usize, String> {
+    p.patterns.iter().position(|c| c.id == id).ok_or(format!("patrón {id} no existe"))
+}
+
+fn mixer_ok(p: &Project, t: usize) -> Result<usize, String> {
+    if t < p.mixer.len() { Ok(t) } else { Err(format!("pista de mezclador {t} no existe")) }
+}
+
+fn track_ok(p: &Project, t: usize) -> Result<usize, String> {
+    if t < p.tracks.len() { Ok(t) } else { Err(format!("pista de playlist {t} no existe")) }
+}
+
+fn check_note(p: &Project, n: &Note) -> Result<(), String> {
+    channel_idx(p, n.channel)?;
+    if n.key > 127 {
+        return Err(format!("nota {} fuera de rango (0..127)", n.key));
+    }
+    if n.len == 0 {
+        return Err("nota con duración 0".into());
+    }
+    range("velocity", n.velocity, 0.0, 1.0)?;
+    Ok(())
+}
+
+fn check_effect(e: &Effect) -> Result<(), String> {
+    match *e {
+        Effect::Eq { low_db, mid_db, high_db } => {
+            for v in [low_db, mid_db, high_db] {
+                range("eq dB", v, -24.0, 24.0)?;
+            }
+        }
+        Effect::Compressor { threshold_db, ratio, attack_ms, release_ms } => {
+            range("threshold_db", threshold_db, -60.0, 0.0)?;
+            range("ratio", ratio, 1.0, 20.0)?;
+            range("attack_ms", attack_ms, 0.1, 200.0)?;
+            range("release_ms", release_ms, 5.0, 2000.0)?;
+        }
+        Effect::Reverb { size, mix } => {
+            range("size", size, 0.0, 1.0)?;
+            range("mix", mix, 0.0, 1.0)?;
+        }
+        Effect::Delay { time_beats, feedback, mix } => {
+            range("time_beats", time_beats, 0.0625, 4.0)?;
+            range("feedback", feedback, 0.0, 0.95)?;
+            range("mix", mix, 0.0, 1.0)?;
+        }
+        Effect::Distortion { drive, mix } => {
+            range("drive", drive, 0.0, 1.0)?;
+            range("mix", mix, 0.0, 1.0)?;
+        }
+        Effect::Filter { cutoff, resonance, .. } => {
+            range("cutoff", cutoff, 20.0, 20000.0)?;
+            range("resonance", resonance, 0.0, 1.0)?;
+        }
+    }
+    Ok(())
+}
+
+fn check_instrument(i: &Instrument) -> Result<(), String> {
+    match i {
+        Instrument::Synth(s) => {
+            range("attack", s.attack, 0.0, 10.0)?;
+            range("decay", s.decay, 0.0, 10.0)?;
+            range("sustain", s.sustain, 0.0, 1.0)?;
+            range("release", s.release, 0.0, 10.0)?;
+            range("cutoff", s.cutoff, 20.0, 20000.0)?;
+            range("resonance", s.resonance, 0.0, 1.0)?;
+            range("osc_mix", s.osc_mix, 0.0, 1.0)?;
+            range("osc2_detune", s.osc2_detune, -24.0, 24.0)?;
+            range("glide", s.glide, 0.0, 2.0)?;
+        }
+        Instrument::Drum { tune, decay, .. } => {
+            range("tune", *tune, 0.25, 4.0)?;
+            range("decay", *decay, 0.1, 4.0)?;
+        }
+        Instrument::Sampler { root_key, .. } => {
+            if *root_key > 127 {
+                return Err("root_key fuera de rango".into());
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Applies one command. Returns the id of anything created.
+pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
+    match c {
+        Command::SetTempo { bpm } => p.tempo = range("bpm", bpm, 20.0, 999.0)?,
+        Command::SetSwing { amount } => p.swing = range("swing", amount, 0.0, 1.0)?,
+        Command::AddChannel { name, instrument, mixer_track } => {
+            check_instrument(&instrument)?;
+            let mixer_track = match mixer_track {
+                Some(t) => mixer_ok(p, t)?,
+                None => 0,
+            };
+            let id = p.take_id();
+            let color = PALETTE[p.channels.len() % PALETTE.len()];
+            p.channels.push(Channel { id, name, instrument, volume: 0.8, pan: 0.0, mute: false, mixer_track, color });
+            return Ok(Some(id));
+        }
+        Command::RemoveChannel { id } => {
+            let i = channel_idx(p, id)?;
+            p.channels.remove(i);
+            for pt in &mut p.patterns {
+                pt.notes.retain(|n| n.channel != id);
+            }
+        }
+        Command::SetChannel { id, name, instrument, volume, pan, mute, mixer_track } => {
+            let i = channel_idx(p, id)?;
+            if let Some(t) = mixer_track {
+                mixer_ok(p, t)?;
+            }
+            if let Some(inst) = &instrument {
+                check_instrument(inst)?;
+            }
+            let ch = &mut p.channels[i];
+            if let Some(v) = name { ch.name = v; }
+            if let Some(v) = instrument { ch.instrument = v; }
+            if let Some(v) = volume { ch.volume = range("volume", v, 0.0, 2.0)?; }
+            if let Some(v) = pan { ch.pan = range("pan", v, -1.0, 1.0)?; }
+            if let Some(v) = mute { ch.mute = v; }
+            if let Some(v) = mixer_track { ch.mixer_track = v; }
+        }
+        Command::AddPattern { name, length_steps } => {
+            range("length_steps", length_steps as f32, 1.0, 1024.0)?;
+            let id = p.take_id();
+            p.patterns.push(Pattern { id, name, length_steps, notes: vec![] });
+            return Ok(Some(id));
+        }
+        Command::RemovePattern { id } => {
+            let i = pattern_idx(p, id)?;
+            p.patterns.remove(i);
+            p.clips.retain(|c| !matches!(c.source, ClipSource::Pattern { pattern } if pattern == id));
+        }
+        Command::SetPattern { id, name, length_steps } => {
+            let i = pattern_idx(p, id)?;
+            if let Some(v) = length_steps {
+                range("length_steps", v as f32, 1.0, 1024.0)?;
+                p.patterns[i].length_steps = v;
+            }
+            if let Some(v) = name { p.patterns[i].name = v; }
+        }
+        Command::ToggleStep { pattern, channel, step } => {
+            let i = pattern_idx(p, pattern)?;
+            channel_idx(p, channel)?;
+            let start = step * STEP;
+            let notes = &mut p.patterns[i].notes;
+            let before = notes.len();
+            notes.retain(|n| !(n.channel == channel && n.start == start));
+            if notes.len() == before {
+                notes.push(Note { channel, start, len: STEP, key: 60, velocity: STEP_VELOCITY });
+            }
+        }
+        Command::AddNotes { pattern, notes } => {
+            let i = pattern_idx(p, pattern)?;
+            for n in &notes {
+                check_note(p, n)?;
+            }
+            p.patterns[i].notes.extend(notes);
+        }
+        Command::RemoveNotes { pattern, channel, from, to, key } => {
+            let i = pattern_idx(p, pattern)?;
+            p.patterns[i].notes.retain(|n| {
+                let hit = channel.is_none_or(|c| c == n.channel)
+                    && key.is_none_or(|k| k == n.key)
+                    && n.start >= from
+                    && n.start < to;
+                !hit
+            });
+        }
+        Command::AddClip { track, start, len, source } => {
+            track_ok(p, track)?;
+            let len = match &source {
+                ClipSource::Pattern { pattern } => {
+                    let pt = &p.patterns[pattern_idx(p, *pattern)?];
+                    len.unwrap_or(pt.length_steps * STEP)
+                }
+                ClipSource::Audio { .. } => len.unwrap_or(4 * p.beats_per_bar as u32 * PPQ),
+            };
+            if len == 0 {
+                return Err("clip con duración 0".into());
+            }
+            let id = p.take_id();
+            p.clips.push(Clip { id, track, start, len, source });
+            return Ok(Some(id));
+        }
+        Command::MoveClip { id, track, start } => {
+            track_ok(p, track)?;
+            let c = p.clips.iter_mut().find(|c| c.id == id).ok_or(format!("clip {id} no existe"))?;
+            c.track = track;
+            c.start = start;
+        }
+        Command::RemoveClip { id } => {
+            let i = p.clips.iter().position(|c| c.id == id).ok_or(format!("clip {id} no existe"))?;
+            p.clips.remove(i);
+        }
+        Command::SetMixer { track, name, volume, pan, mute, solo } => {
+            let t = mixer_ok(p, track)?;
+            let m = &mut p.mixer[t];
+            if let Some(v) = name { m.name = v; }
+            if let Some(v) = volume { m.volume = range("volume", v, 0.0, 2.0)?; }
+            if let Some(v) = pan { m.pan = range("pan", v, -1.0, 1.0)?; }
+            if let Some(v) = mute { m.mute = v; }
+            if let Some(v) = solo { m.solo = v; }
+        }
+        Command::AddEffect { track, effect } => {
+            check_effect(&effect)?;
+            let t = mixer_ok(p, track)?;
+            let m = &mut p.mixer[t];
+            if m.effects.len() >= 8 {
+                return Err("máximo 8 efectos por pista".into());
+            }
+            m.effects.push(effect);
+        }
+        Command::SetEffect { track, index, effect } => {
+            check_effect(&effect)?;
+            let t = mixer_ok(p, track)?;
+            let m = &mut p.mixer[t];
+            *m.effects.get_mut(index).ok_or(format!("efecto {index} no existe"))? = effect;
+        }
+        Command::RemoveEffect { track, index } => {
+            let t = mixer_ok(p, track)?;
+            let m = &mut p.mixer[t];
+            if index >= m.effects.len() {
+                return Err(format!("efecto {index} no existe"));
+            }
+            m.effects.remove(index);
+        }
+    }
+    Ok(None)
+}
+
+pub struct History {
+    pub project: Project,
+    undo: Vec<Project>,
+    redo: Vec<Project>,
+    pub limit: usize,
+    /// Bumped on every change (apply, undo, redo, replace).
+    pub version: u64,
+}
+
+impl History {
+    pub fn new(project: Project, limit: usize) -> Self {
+        History { project, undo: vec![], redo: vec![], limit, version: 0 }
+    }
+
+    /// Applies all commands or none; one undo step.
+    // ponytail: undo keeps whole-project clones; switch to diffs if projects get huge.
+    pub fn apply_batch(&mut self, cmds: Vec<Command>) -> Result<Vec<Option<u32>>, String> {
+        let mut next = self.project.clone();
+        let mut ids = Vec::with_capacity(cmds.len());
+        for (i, c) in cmds.into_iter().enumerate() {
+            ids.push(apply(&mut next, c).map_err(|e| format!("orden {i}: {e}"))?);
+        }
+        self.undo.push(std::mem::replace(&mut self.project, next));
+        if self.undo.len() > self.limit {
+            self.undo.remove(0);
+        }
+        self.redo.clear();
+        self.version += 1;
+        Ok(ids)
+    }
+
+    pub fn undo(&mut self) -> bool {
+        let Some(prev) = self.undo.pop() else { return false };
+        self.redo.push(std::mem::replace(&mut self.project, prev));
+        self.version += 1;
+        true
+    }
+
+    pub fn redo(&mut self) -> bool {
+        let Some(next) = self.redo.pop() else { return false };
+        self.undo.push(std::mem::replace(&mut self.project, next));
+        self.version += 1;
+        true
+    }
+
+    /// New/open project: clears history.
+    pub fn replace(&mut self, p: Project) {
+        self.project = p;
+        self.undo.clear();
+        self.redo.clear();
+        self.version += 1;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn kick(p: &Project) -> u32 {
+        p.channels[0].id
+    }
+
+    #[test]
+    fn default_project_roundtrips_json() {
+        let p = Project::new_default();
+        let s = serde_json::to_string(&p).unwrap();
+        let back: Project = serde_json::from_str(&s).unwrap();
+        assert_eq!(p, back);
+    }
+
+    #[test]
+    fn toggle_step_adds_then_removes() {
+        let mut p = Project::new_default();
+        let pat = p.patterns[0].id;
+        let ch = kick(&p);
+        p.patterns[0].notes.clear();
+        apply(&mut p, Command::ToggleStep { pattern: pat, channel: ch, step: 4 }).unwrap();
+        assert_eq!(
+            p.patterns[0].notes,
+            vec![Note { channel: ch, start: 96, len: 24, key: 60, velocity: 0.8 }]
+        );
+        apply(&mut p, Command::ToggleStep { pattern: pat, channel: ch, step: 4 }).unwrap();
+        assert!(p.patterns[0].notes.is_empty());
+    }
+
+    #[test]
+    fn add_channel_returns_new_id() {
+        let mut p = Project::new_default();
+        let expected = p.next_id;
+        let inst = Instrument::Drum { kind: DrumKind::Kick, tune: 1.0, decay: 1.0 };
+        let id = apply(&mut p, Command::AddChannel { name: "K2".into(), instrument: inst.clone(), mixer_track: None })
+            .unwrap()
+            .unwrap();
+        assert_eq!(id, expected);
+        apply(&mut p, Command::RemoveChannel { id }).unwrap();
+        let id2 = apply(&mut p, Command::AddChannel { name: "K3".into(), instrument: inst, mixer_track: None })
+            .unwrap()
+            .unwrap();
+        assert_ne!(id, id2);
+    }
+
+    #[test]
+    fn remove_channel_drops_its_notes() {
+        let mut p = Project::new_default();
+        let pat = p.patterns[0].id;
+        let ch = kick(&p);
+        apply(&mut p, Command::ToggleStep { pattern: pat, channel: ch, step: 3 }).unwrap();
+        apply(&mut p, Command::RemoveChannel { id: ch }).unwrap();
+        assert!(p.patterns.iter().all(|pt| pt.notes.iter().all(|n| n.channel != ch)));
+    }
+
+    #[test]
+    fn batch_is_atomic() {
+        let mut h = History::new(Project::new_default(), 100);
+        let err = h
+            .apply_batch(vec![
+                Command::SetTempo { bpm: 90.0 },
+                Command::SetChannel {
+                    id: 9999,
+                    name: None,
+                    instrument: None,
+                    volume: Some(1.0),
+                    pan: None,
+                    mute: None,
+                    mixer_track: None,
+                },
+            ])
+            .unwrap_err();
+        assert!(err.starts_with("orden 1:"), "{err}");
+        assert_eq!(h.project.tempo, 140.0);
+    }
+
+    #[test]
+    fn undo_redo_batch() {
+        let mut h = History::new(Project::new_default(), 100);
+        h.apply_batch(vec![
+            Command::SetTempo { bpm: 90.0 },
+            Command::SetSwing { amount: 0.5 },
+            Command::SetTempo { bpm: 95.0 },
+        ])
+        .unwrap();
+        assert!(h.undo());
+        assert_eq!(h.project.tempo, 140.0);
+        assert_eq!(h.project.swing, 0.0);
+        assert!(h.redo());
+        assert_eq!(h.project.tempo, 95.0);
+        h.undo();
+        h.apply_batch(vec![Command::SetTempo { bpm: 100.0 }]).unwrap();
+        assert!(!h.redo());
+    }
+
+    #[test]
+    fn rejects_out_of_range_values() {
+        let mut p = Project::new_default();
+        assert!(apply(&mut p, Command::SetTempo { bpm: 5.0 }).is_err());
+        let pat = p.patterns[0].id;
+        let ch = kick(&p);
+        let bad = Note { channel: ch, start: 0, len: 24, key: 200, velocity: 1.0 };
+        assert!(apply(&mut p, Command::AddNotes { pattern: pat, notes: vec![bad] }).is_err());
+    }
+
+    #[test]
+    fn command_json_shape() {
+        let c: Command = serde_json::from_str(r#"{"op":"set_tempo","bpm":90}"#).unwrap();
+        assert!(matches!(c, Command::SetTempo { bpm } if bpm == 90.0));
+        let c: Command = serde_json::from_str(
+            r#"{"op":"add_clip","track":0,"start":0,"source":{"type":"pattern","pattern":1}}"#,
+        )
+        .unwrap();
+        assert!(matches!(c, Command::AddClip { len: None, .. }));
+    }
+}

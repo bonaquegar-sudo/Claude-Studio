@@ -1,0 +1,256 @@
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+pub const PPQ: u32 = 96;
+pub const STEP: u32 = 24;
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Project {
+    pub tempo: f32,
+    pub beats_per_bar: u8,
+    pub swing: f32,
+    pub channels: Vec<Channel>,
+    pub patterns: Vec<Pattern>,
+    pub tracks: Vec<PlaylistTrack>,
+    pub clips: Vec<Clip>,
+    /// index 0 = master
+    pub mixer: Vec<MixerTrack>,
+    pub next_id: u32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Channel {
+    pub id: u32,
+    pub name: String,
+    pub instrument: Instrument,
+    pub volume: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub mixer_track: usize,
+    pub color: [u8; 3],
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Instrument {
+    Synth(SynthParams),
+    Drum { kind: DrumKind, tune: f32, decay: f32 },
+    Sampler { path: PathBuf, root_key: u8 },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct SynthParams {
+    pub osc1: Wave,
+    pub osc2: Wave,
+    pub osc2_detune: f32,
+    pub osc_mix: f32,
+    pub attack: f32,
+    pub decay: f32,
+    pub sustain: f32,
+    pub release: f32,
+    pub cutoff: f32,
+    pub resonance: f32,
+    pub glide: f32,
+}
+
+impl Default for SynthParams {
+    fn default() -> Self {
+        SynthParams {
+            osc1: Wave::Saw,
+            osc2: Wave::Square,
+            osc2_detune: 0.07,
+            osc_mix: 0.4,
+            attack: 0.005,
+            decay: 0.3,
+            sustain: 0.6,
+            release: 0.25,
+            cutoff: 3000.0,
+            resonance: 0.2,
+            glide: 0.0,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Wave {
+    Sine,
+    Saw,
+    Square,
+    Triangle,
+    Noise,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DrumKind {
+    Kick,
+    Snare,
+    Clap,
+    HatClosed,
+    HatOpen,
+    Bass808,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Pattern {
+    pub id: u32,
+    pub name: String,
+    pub length_steps: u32,
+    pub notes: Vec<Note>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Note {
+    pub channel: u32,
+    pub start: u32,
+    pub len: u32,
+    pub key: u8,
+    pub velocity: f32,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct PlaylistTrack {
+    pub name: String,
+    pub mute: bool,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Clip {
+    pub id: u32,
+    pub track: usize,
+    pub start: u32,
+    pub len: u32,
+    pub source: ClipSource,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ClipSource {
+    Pattern { pattern: u32 },
+    Audio { path: PathBuf, offset: u32 },
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct MixerTrack {
+    pub name: String,
+    pub volume: f32,
+    pub pan: f32,
+    pub mute: bool,
+    pub solo: bool,
+    pub effects: Vec<Effect>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Effect {
+    Eq { low_db: f32, mid_db: f32, high_db: f32 },
+    Compressor { threshold_db: f32, ratio: f32, attack_ms: f32, release_ms: f32 },
+    Reverb { size: f32, mix: f32 },
+    Delay { time_beats: f32, feedback: f32, mix: f32 },
+    Distortion { drive: f32, mix: f32 },
+    Filter { mode: FilterMode, cutoff: f32, resonance: f32 },
+}
+
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum FilterMode {
+    LowPass,
+    HighPass,
+    BandPass,
+}
+
+pub const PALETTE: [[u8; 3]; 8] = [
+    [0x5d, 0xa9, 0xe9],
+    [0xe9, 0x8f, 0x5d],
+    [0x8f, 0xd6, 0x5d],
+    [0xd6, 0x5d, 0xb4],
+    [0xe9, 0xd1, 0x5d],
+    [0x5d, 0xd6, 0xc4],
+    [0xa0, 0x7d, 0xe9],
+    [0xe9, 0x5d, 0x6c],
+];
+
+impl MixerTrack {
+    pub fn new(name: &str) -> Self {
+        MixerTrack { name: name.into(), volume: 0.8, pan: 0.0, mute: false, solo: false, effects: vec![] }
+    }
+}
+
+impl Project {
+    pub fn empty() -> Self {
+        Project {
+            tempo: 140.0,
+            beats_per_bar: 4,
+            swing: 0.0,
+            channels: vec![],
+            patterns: vec![],
+            tracks: (1..=8).map(|i| PlaylistTrack { name: format!("Pista {i}"), mute: false }).collect(),
+            clips: vec![],
+            mixer: std::iter::once(MixerTrack::new("Master"))
+                .chain((1..=8).map(|i| MixerTrack::new(&format!("Inserción {i}"))))
+                .collect(),
+            next_id: 1,
+        }
+    }
+
+    pub fn new_default() -> Self {
+        let mut p = Project::empty();
+        let drums = [
+            ("Kick", DrumKind::Kick),
+            ("Snare", DrumKind::Snare),
+            ("Clap", DrumKind::Clap),
+            ("Hat", DrumKind::HatClosed),
+        ];
+        for (i, (name, kind)) in drums.into_iter().enumerate() {
+            let id = p.take_id();
+            p.channels.push(Channel {
+                id,
+                name: name.into(),
+                instrument: Instrument::Drum { kind, tune: 1.0, decay: 1.0 },
+                volume: 0.8,
+                pan: 0.0,
+                mute: false,
+                mixer_track: i + 1,
+                color: PALETTE[i],
+            });
+        }
+        let id = p.take_id();
+        p.channels.push(Channel {
+            id,
+            name: "Synth".into(),
+            instrument: Instrument::Synth(SynthParams::default()),
+            volume: 0.7,
+            pan: 0.0,
+            mute: false,
+            mixer_track: 5,
+            color: PALETTE[4],
+        });
+        for (i, ch) in p.channels.iter().take(4).enumerate() {
+            p.mixer[i + 1].name = ch.name.clone();
+        }
+        p.mixer[5].name = "Synth".into();
+        let id = p.take_id();
+        p.patterns.push(Pattern { id, name: "Patrón 1".into(), length_steps: 16, notes: vec![] });
+        p
+    }
+
+    pub fn take_id(&mut self) -> u32 {
+        let id = self.next_id;
+        self.next_id += 1;
+        id
+    }
+
+    /// End of the last clip, in ticks.
+    pub fn song_len_ticks(&self) -> u32 {
+        self.clips.iter().map(|c| c.start + c.len).max().unwrap_or(0)
+    }
+
+    pub fn pattern(&self, id: u32) -> Option<&Pattern> {
+        self.patterns.iter().find(|p| p.id == id)
+    }
+
+    pub fn channel(&self, id: u32) -> Option<&Channel> {
+        self.channels.iter().find(|c| c.id == id)
+    }
+}
