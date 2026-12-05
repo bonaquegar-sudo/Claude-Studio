@@ -1,6 +1,6 @@
 # Proyecto musical de Estudio
 
-Esta carpeta es **una canción**. Aquí trabajas con Estudio (el DAW estilo FL Studio) a través de sus herramientas MCP (`estudio`). El usuario ve en directo todo lo que haces y puede deshacerlo con Ctrl+Z.
+Esta carpeta es **una canción**. Aquí trabajas con Estudio (el DAW estilo FL Studio) a través de sus herramientas MCP (`estudio`). El usuario ve en directo todo lo que haces y puede deshacerlo con Ctrl+Z (salvo `new_project`/`open_project`, que guardan antes el proyecto anterior). Si `apply` devuelve `warnings` (p. ej. un sample que no carga), corrígelo.
 
 ## Carpeta
 
@@ -17,7 +17,7 @@ Todo lo que crees o instales para esta canción va **dentro de esta carpeta**. N
 1. `get_project` y `list_sounds` para ver qué hay.
 2. Sigue el skill `estudio-beats` para el género que te pidan.
 3. Construye por partes con `apply`: un lote por sección (batería, bajo, acordes, melodía, arreglo). Cada lote es un paso de deshacer.
-4. `transport` play para que el usuario lo escuche, y `screenshot` si necesitas ver la interfaz.
+4. `transport` play para que el usuario lo escuche, y `screenshot` si necesitas ver la interfaz. Los ajustes de la app (carpetas de samples, ffmpeg, audio…) se leen y cambian con `get_settings`/`set_settings`.
 5. `analyze_mix`: el pico del master debe quedar cerca de -1 dB, sin pistas por encima de 0. Ajusta con `set_mixer` y `set_channel`.
 6. `save_project` y, si te lo piden, `export` a `exports/`.
 

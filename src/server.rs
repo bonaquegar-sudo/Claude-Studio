@@ -30,6 +30,8 @@ pub enum Request {
     Open { path: PathBuf },
     New,
     Screenshot { path: Option<PathBuf> },
+    GetSettings,
+    SetSettings { settings: Value },
 }
 
 impl Request {
@@ -47,6 +49,8 @@ impl Request {
             Request::Open { .. } => "open",
             Request::New => "new",
             Request::Screenshot { .. } => "screenshot",
+            Request::GetSettings => "get_settings",
+            Request::SetSettings { .. } => "set_settings",
         }
     }
 }
@@ -76,7 +80,11 @@ fn connection(stream: TcpStream, tx: mpsc::Sender<Pending>, ctx: Option<egui::Co
         if line.trim().is_empty() {
             continue;
         }
-        let v: Value = serde_json::from_str(&line).unwrap_or(Value::Null);
+        // Not JSON (e.g. the header of an HTTP request a web page aimed at this port): hang up.
+        let Ok(v) = serde_json::from_str::<Value>(&line) else {
+            let _ = writeln!(out, "{}", json!({ "id": null, "error": "petición inválida: no es JSON" }));
+            return;
+        };
         let id = v.get("id").cloned().unwrap_or(Value::Null);
         let resp = match serde_json::from_value::<Request>(v) {
             Err(e) => json!({ "id": id, "error": format!("petición inválida: {e}") }),
@@ -122,7 +130,13 @@ fn section(app: &App, s: Option<&str>) -> Result<Value, String> {
 pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value, String>> {
     Some(match req {
         Request::GetProject { section: s } => section(app, s.as_deref()),
-        Request::Apply { commands } => app.exec(commands).map(|ids| json!({ "ids": ids, "version": app.history.version })),
+        Request::Apply { commands } => app.exec(commands).map(|ids| {
+            let mut r = json!({ "ids": ids, "version": app.history.version });
+            if !app.warnings.is_empty() {
+                r["warnings"] = json!(std::mem::take(&mut app.warnings));
+            }
+            r
+        }),
         Request::Undo => {
             app.undo();
             Ok(json!({ "version": app.history.version }))
@@ -131,11 +145,14 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
             app.redo();
             Ok(json!({ "version": app.history.version }))
         }
-        Request::ListSounds => Ok(json!({
+        Request::ListSounds => Ok({
+            app.refresh_samples();
+            json!({
             "presets": presets().into_iter().map(|(n, i)| json!({ "name": n, "instrument": i })).collect::<Vec<_>>(),
             "effects": crate::ui::effect_defaults().into_iter().map(|(n, e)| json!({ "name": n, "effect": e })).collect::<Vec<_>>(),
             "samples": app.sample_files,
-        })),
+        })
+        }),
         Request::Transport { action, tick, mode, pattern } => {
             if let Some(id) = pattern {
                 if app.project().pattern(id).is_none() {
@@ -179,6 +196,8 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
             app.new_project();
             Ok(json!({ "ok": true }))
         }
+        Request::GetSettings => Ok(json!({ "settings": app.settings, "audio_devices": crate::audio::Audio::devices() })),
+        Request::SetSettings { settings } => app.apply_settings(&settings).map(|_| json!({ "settings": app.settings })),
         Request::Screenshot { path } => {
             let path = path.unwrap_or_else(|| std::env::temp_dir().join("estudio-screenshot.png"));
             app.request_screenshot(path, Some(reply.clone()));
@@ -214,7 +233,7 @@ mod tests {
         let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
         use std::io::{BufRead, BufReader, Write};
         writeln!(s, r#"{{"id":7,"method":"undo"}}"#).unwrap();
-        writeln!(s, "not json").unwrap();
+        writeln!(s, r#"{{"id":8,"method":"nope"}}"#).unwrap();
         let mut r = BufReader::new(s.try_clone().unwrap());
         let mut line = String::new();
         r.read_line(&mut line).unwrap();
@@ -225,6 +244,29 @@ mod tests {
         r.read_line(&mut line).unwrap();
         let v: serde_json::Value = serde_json::from_str(&line).unwrap();
         assert!(v["error"].as_str().unwrap().contains("petición inválida"));
+    }
+
+    #[test]
+    fn non_json_line_closes_connection() {
+        // A browser POST to the port: header lines are not JSON, the body would be.
+        let port = 47916;
+        let rx = spawn(port, None).unwrap();
+        std::thread::spawn(move || {
+            while let Ok(p) = rx.recv() {
+                let _ = p.reply.send(Ok(serde_json::json!({})));
+            }
+        });
+        let mut s = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+        use std::io::{BufRead, BufReader, Write};
+        write!(s, "POST / HTTP/1.1\r\nHost: x\r\n\r\n{{\"id\":1,\"method\":\"new\"}}\n").unwrap();
+        let mut r = BufReader::new(s.try_clone().unwrap());
+        let mut all = String::new();
+        let mut line = String::new();
+        while r.read_line(&mut line).unwrap_or(0) > 0 {
+            all.push_str(&line);
+            line.clear();
+        }
+        assert!(!all.contains("\"result\""), "{all}");
     }
 
     #[test]

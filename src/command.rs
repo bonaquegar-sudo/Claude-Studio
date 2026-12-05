@@ -41,6 +41,16 @@ pub enum Command {
 }
 
 pub const STEP_VELOCITY: f32 = 0.8;
+/// Song length cap: 1000 bars of 4/4. Keeps renders, exports and the playlist bounded.
+pub const MAX_TICKS: u32 = 1000 * 4 * PPQ;
+const MAX_PATTERN_STEPS: u32 = 1024;
+
+fn end_ok(start: u32, len: u32) -> Result<(), String> {
+    match start.checked_add(len) {
+        Some(e) if e <= MAX_TICKS => Ok(()),
+        _ => Err(format!("posición fuera de la canción (máximo {MAX_TICKS} ticks = 1000 compases)")),
+    }
+}
 
 fn range(name: &str, v: f32, lo: f32, hi: f32) -> Result<f32, String> {
     if v.is_finite() && (lo..=hi).contains(&v) {
@@ -66,8 +76,18 @@ fn track_ok(p: &Project, t: usize) -> Result<usize, String> {
     if t < p.tracks.len() { Ok(t) } else { Err(format!("pista de playlist {t} no existe")) }
 }
 
-fn check_note(p: &Project, n: &Note) -> Result<(), String> {
+fn check_note(p: &Project, pattern_len: u32, n: &Note) -> Result<(), String> {
     channel_idx(p, n.channel)?;
+    check_note_values(pattern_len, n)
+}
+
+fn check_note_values(pattern_len: u32, n: &Note) -> Result<(), String> {
+    if n.start >= pattern_len * STEP {
+        return Err(format!("nota en tick {} fuera del patrón ({} ticks)", n.start, pattern_len * STEP));
+    }
+    if n.len > MAX_PATTERN_STEPS * STEP {
+        return Err("nota demasiado larga".into());
+    }
     if n.key > 127 {
         return Err(format!("nota {} fuera de rango (0..127)", n.key));
     }
@@ -178,7 +198,7 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
             if let Some(v) = mixer_track { ch.mixer_track = v; }
         }
         Command::AddPattern { name, length_steps } => {
-            range("length_steps", length_steps as f32, 1.0, 1024.0)?;
+            range("length_steps", length_steps as f32, 1.0, MAX_PATTERN_STEPS as f32)?;
             let id = p.take_id();
             p.patterns.push(Pattern { id, name, length_steps, notes: vec![] });
             return Ok(Some(id));
@@ -191,7 +211,7 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
         Command::SetPattern { id, name, length_steps } => {
             let i = pattern_idx(p, id)?;
             if let Some(v) = length_steps {
-                range("length_steps", v as f32, 1.0, 1024.0)?;
+                range("length_steps", v as f32, 1.0, MAX_PATTERN_STEPS as f32)?;
                 p.patterns[i].length_steps = v;
             }
             if let Some(v) = name { p.patterns[i].name = v; }
@@ -199,6 +219,9 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
         Command::ToggleStep { pattern, channel, step } => {
             let i = pattern_idx(p, pattern)?;
             channel_idx(p, channel)?;
+            if step >= p.patterns[i].length_steps {
+                return Err(format!("paso {step} fuera del patrón ({} pasos)", p.patterns[i].length_steps));
+            }
             let start = step * STEP;
             let notes = &mut p.patterns[i].notes;
             let before = notes.len();
@@ -210,7 +233,7 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
         Command::AddNotes { pattern, notes } => {
             let i = pattern_idx(p, pattern)?;
             for n in &notes {
-                check_note(p, n)?;
+                check_note(p, p.patterns[i].length_steps, n)?;
             }
             p.patterns[i].notes.extend(notes);
         }
@@ -236,6 +259,7 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
             if len == 0 {
                 return Err("clip con duración 0".into());
             }
+            end_ok(start, len)?;
             let id = p.take_id();
             p.clips.push(Clip { id, track, start, len, source });
             return Ok(Some(id));
@@ -243,6 +267,7 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
         Command::MoveClip { id, track, start } => {
             track_ok(p, track)?;
             let c = p.clips.iter_mut().find(|c| c.id == id).ok_or(format!("clip {id} no existe"))?;
+            end_ok(start, c.len)?;
             c.track = track;
             c.start = start;
         }
@@ -290,6 +315,52 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
         }
     }
     Ok(None)
+}
+
+/// Checks a whole project (e.g. a file Claude or the user edited by hand) with the same limits `apply` uses.
+pub fn validate(p: &Project) -> Result<(), String> {
+    range("tempo", p.tempo, 20.0, 999.0)?;
+    range("swing", p.swing, 0.0, 1.0)?;
+    if p.beats_per_bar == 0 {
+        return Err("beats_per_bar 0".into());
+    }
+    if p.mixer.is_empty() || p.tracks.is_empty() {
+        return Err("el proyecto necesita mezclador y pistas".into());
+    }
+    let mut max_id = 0;
+    for c in &p.channels {
+        mixer_ok(p, c.mixer_track).map_err(|e| format!("canal {}: {e}", c.id))?;
+        check_instrument(&c.instrument).map_err(|e| format!("canal {}: {e}", c.id))?;
+        range("volume", c.volume, 0.0, 2.0)?;
+        range("pan", c.pan, -1.0, 1.0)?;
+        max_id = max_id.max(c.id);
+    }
+    for pt in &p.patterns {
+        range("length_steps", pt.length_steps as f32, 1.0, MAX_PATTERN_STEPS as f32).map_err(|e| format!("patrón {}: {e}", pt.id))?;
+        for n in &pt.notes {
+            check_note_values(pt.length_steps, n).map_err(|e| format!("patrón {}: {e}", pt.id))?;
+        }
+        max_id = max_id.max(pt.id);
+    }
+    for c in &p.clips {
+        track_ok(p, c.track)?;
+        end_ok(c.start, c.len)?;
+        if c.len == 0 {
+            return Err(format!("clip {} con duración 0", c.id));
+        }
+        max_id = max_id.max(c.id);
+    }
+    for m in &p.mixer {
+        range("volume", m.volume, 0.0, 2.0)?;
+        range("pan", m.pan, -1.0, 1.0)?;
+        for e in &m.effects {
+            check_effect(e)?;
+        }
+    }
+    if p.next_id <= max_id {
+        return Err("next_id debe ser mayor que todos los ids".into());
+    }
+    Ok(())
 }
 
 pub struct History {
@@ -347,6 +418,11 @@ impl History {
         self.undo.push(std::mem::replace(&mut self.project, next));
         self.version += 1;
         true
+    }
+
+    /// True once something was edited since the last new/open.
+    pub fn dirty(&self) -> bool {
+        !self.undo.is_empty()
     }
 
     /// New/open project: clears history.
@@ -491,6 +567,41 @@ mod tests {
         apply(&mut p, Command::SetTrack { track: 2, name: Some("Batería".into()), mute: Some(true) }).unwrap();
         assert_eq!(p.tracks[2], PlaylistTrack { name: "Batería".into(), mute: true });
         assert!(apply(&mut p, Command::SetTrack { track: 99, name: None, mute: None }).is_err());
+    }
+
+    #[test]
+    fn positions_are_bounded() {
+        let mut p = Project::new_default();
+        let (pat, ch) = (p.patterns[0].id, kick(&p));
+        let src = ClipSource::Pattern { pattern: pat };
+        assert!(apply(&mut p, Command::AddClip { track: 0, start: 40_000_000, len: None, source: src.clone() }).is_err());
+        assert!(apply(&mut p, Command::AddClip { track: 0, start: 0, len: Some(u32::MAX), source: src.clone() }).is_err());
+        let id = apply(&mut p, Command::AddClip { track: 0, start: 0, len: None, source: src }).unwrap().unwrap();
+        assert!(apply(&mut p, Command::MoveClip { id, track: 0, start: u32::MAX - 10 }).is_err());
+        let n = Note { channel: ch, start: 16 * STEP, len: 24, key: 60, velocity: 1.0 };
+        assert!(apply(&mut p, Command::AddNotes { pattern: pat, notes: vec![n] }).is_err());
+        assert!(apply(&mut p, Command::ToggleStep { pattern: pat, channel: ch, step: 16 }).is_err());
+        assert!(apply(&mut p, Command::ToggleStep { pattern: pat, channel: ch, step: u32::MAX }).is_err());
+    }
+
+    #[test]
+    fn validate_rejects_broken_projects() {
+        assert!(validate(&Project::new_default()).is_ok());
+        let mut p = Project::new_default();
+        p.mixer.clear();
+        assert!(validate(&p).is_err());
+        let mut p = Project::new_default();
+        p.patterns[0].length_steps = 0;
+        assert!(validate(&p).is_err());
+        let mut p = Project::new_default();
+        p.tempo = 0.0;
+        assert!(validate(&p).is_err());
+        let mut p = Project::new_default();
+        p.channels[0].mixer_track = 50;
+        assert!(validate(&p).is_err());
+        let mut p = Project::new_default();
+        p.tracks.clear();
+        assert!(validate(&p).is_err());
     }
 
     #[test]

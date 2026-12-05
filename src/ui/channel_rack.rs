@@ -123,7 +123,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             });
             ui.label("Pasos:");
             let mut len = pat.length_steps;
-            if ui.add(egui::DragValue::new(&mut len).range(1..=256)).changed() {
+            if ui.add(egui::DragValue::new(&mut len).range(1..=1024)).changed() {
                 let _ = app.exec(vec![Command::SetPattern { id: pat_id, name: None, length_steps: Some(len) }]);
             }
             let mut swing = app.project().swing;

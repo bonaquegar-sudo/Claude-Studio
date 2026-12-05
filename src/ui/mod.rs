@@ -63,6 +63,9 @@ pub struct App {
     shot: Option<(PathBuf, Option<mpsc::Sender<Result<serde_json::Value, String>>>)>,
     frames: u64,
     requests: Option<mpsc::Receiver<crate::server::Pending>>,
+    /// Problems Claude should hear about with its next `apply` (e.g. samples that failed to load).
+    pub warnings: Vec<String>,
+    failed_samples: std::collections::HashSet<PathBuf>,
 }
 
 impl App {
@@ -97,6 +100,8 @@ impl App {
             shot: std::env::var_os("ESTUDIO_SHOT").map(|p| (PathBuf::from(p), None)),
             frames: 0,
             requests: None,
+            warnings: vec![],
+            failed_samples: Default::default(),
             settings,
         };
         app.mode = PlayMode::Pattern { id: app.current_pattern };
@@ -110,6 +115,9 @@ impl App {
             if let Err(e) = app.open(&path) {
                 app.notify(e);
             }
+        } else if let Ok(p) = std::fs::read_to_string(crate::folder::stash_path(None)).map_err(|e| e.to_string()).and_then(|s| parse_project(&s)) {
+            app.load_project(p, None);
+            app.notify("Recuperado el último proyecto sin guardar");
         }
         app.sync();
         app
@@ -154,7 +162,10 @@ impl App {
 
     fn after(&mut self, r: Result<Vec<Option<u32>>, String>) -> Result<Vec<Option<u32>>, String> {
         match &r {
-            Ok(_) => self.sync(),
+            Ok(_) => {
+                self.fix_selection();
+                self.sync()
+            }
             Err(e) => self.notify(e.clone()),
         }
         r
@@ -203,7 +214,7 @@ impl App {
                 ClipSource::Audio { path, .. } => Some(path.clone()),
                 _ => None,
             }))
-            .filter(|path| self.samples.get(path).is_none())
+            .filter(|path| self.samples.get(path).is_none() && !self.failed_samples.contains(path))
             .collect();
         let mut errors = vec![];
         if !paths.is_empty() {
@@ -211,12 +222,14 @@ impl App {
             for path in paths {
                 if let Err(e) = cache.ensure(&path) {
                     errors.push(e);
+                    self.failed_samples.insert(path);
                 }
             }
         }
-        if let Some(e) = errors.pop() {
-            self.notify(e);
+        if let Some(e) = errors.last() {
+            self.notify(e.clone());
         }
+        self.warnings.extend(errors);
         self.send(AudioMsg::Project(Arc::new(self.history.project.clone()), self.samples.clone()));
     }
 
@@ -258,6 +271,9 @@ impl App {
     }
 
     fn load_project(&mut self, p: Project, file: Option<PathBuf>) {
+        if let Err(e) = self.stash() {
+            self.notify(e);
+        }
         self.stop();
         self.current_pattern = p.patterns.first().map_or(0, |p| p.id);
         self.history.replace(p);
@@ -270,7 +286,7 @@ impl App {
 
     pub fn open(&mut self, path: &Path) -> Result<(), String> {
         let s = std::fs::read_to_string(path).map_err(|e| format!("no se pudo abrir {}: {e}", path.display()))?;
-        let p: Project = serde_json::from_str(&s).map_err(|e| format!("proyecto inválido: {e}"))?;
+        let p = parse_project(&s)?;
         self.load_project(p, Some(path.to_path_buf()));
         self.refresh_samples();
         Ok(())
@@ -345,7 +361,37 @@ impl App {
         });
     }
 
+    /// Keeps edited work before it is replaced or the app closes: in its file, or the autosave if untitled.
+    fn stash(&mut self) -> Result<(), String> {
+        if !self.history.dirty() {
+            return Ok(());
+        }
+        let path = crate::folder::stash_path(self.file.as_deref());
+        if let Some(d) = path.parent() {
+            let _ = std::fs::create_dir_all(d);
+        }
+        std::fs::write(&path, serde_json::to_string_pretty(self.project()).unwrap()).map_err(|e| format!("no se pudo guardar {}: {e}", path.display()))
+    }
+
+    /// Applies a partial settings change (from Claude) as the settings window would.
+    pub fn apply_settings(&mut self, patch: &serde_json::Value) -> Result<(), String> {
+        let new = self.settings.patched(patch)?;
+        let audio = new.audio_device != self.settings.audio_device || new.buffer_size != self.settings.buffer_size;
+        let samples = new.sample_dirs != self.settings.sample_dirs;
+        self.settings = new;
+        self.history.limit = self.settings.undo_limit;
+        self.settings.save()?;
+        if audio {
+            self.restart_audio();
+        }
+        if samples {
+            self.refresh_samples();
+        }
+        Ok(())
+    }
+
     pub fn refresh_samples(&mut self) {
+        self.failed_samples.clear();
         fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
             let Ok(rd) = std::fs::read_dir(dir) else { return };
             for e in rd.flatten() {
@@ -444,7 +490,17 @@ impl App {
     }
 }
 
+fn parse_project(s: &str) -> Result<Project, String> {
+    let p: Project = serde_json::from_str(s).map_err(|e| format!("proyecto inválido: {e}"))?;
+    crate::command::validate(&p).map_err(|e| format!("proyecto inválido: {e}"))?;
+    Ok(p)
+}
+
 impl eframe::App for App {
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        let _ = self.stash();
+    }
+
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         self.pump_requests();
         if self.applied_settings.as_ref() != Some(&self.settings) {

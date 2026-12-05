@@ -54,6 +54,19 @@ impl Settings {
     pub fn load_from(path: &Path) -> Self {
         std::fs::read_to_string(path).ok().and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default()
     }
+    /// Settings with the fields of `patch` replaced. Unknown fields or wrong types are an error.
+    pub fn patched(&self, patch: &serde_json::Value) -> Result<Settings, String> {
+        let mut v = serde_json::to_value(self).unwrap();
+        let obj = patch.as_object().ok_or("los ajustes deben ser un objeto")?;
+        for (k, val) in obj {
+            if v.get(k).is_none() {
+                return Err(format!("ajuste desconocido '{k}'"));
+            }
+            v[k] = val.clone();
+        }
+        serde_json::from_value(v).map_err(|e| format!("ajuste inválido: {e}"))
+    }
+
     pub fn save(&self) -> Result<(), String> {
         self.save_to(&Self::path())
     }
@@ -76,6 +89,17 @@ mod tests {
         let s = Settings::load_from(&path);
         assert_eq!(s.port, 47800);
         assert_eq!(s.accent, [0x3d, 0xd6, 0xa8]);
+    }
+
+    #[test]
+    fn patch_merges_fields_and_rejects_bad_types() {
+        let s = Settings::default();
+        let n = s.patched(&serde_json::json!({ "ffmpeg_path": "C:/ff/ffmpeg.exe", "default_bpm": 90.0 })).unwrap();
+        assert_eq!(n.ffmpeg_path, std::path::PathBuf::from("C:/ff/ffmpeg.exe"));
+        assert_eq!(n.default_bpm, 90.0);
+        assert_eq!(n.port, 47800);
+        assert!(s.patched(&serde_json::json!({ "port": "no" })).is_err());
+        assert!(s.patched(&serde_json::json!({ "puerto": 1 })).is_err());
     }
 
     #[test]

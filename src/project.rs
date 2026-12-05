@@ -243,7 +243,7 @@ impl Project {
 
     /// End of the last clip, in ticks.
     pub fn song_len_ticks(&self) -> u32 {
-        self.clips.iter().map(|c| c.start + c.len).max().unwrap_or(0)
+        self.clips.iter().map(|c| c.start.saturating_add(c.len)).max().unwrap_or(0)
     }
 
     pub fn pattern(&self, id: u32) -> Option<&Pattern> {

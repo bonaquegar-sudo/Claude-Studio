@@ -6,8 +6,8 @@ use crate::render::PlayMode;
 use eframe::egui::{self, pos2, Color32, Pos2, Rect, RichText, Sense, Stroke, Vec2};
 
 // ponytail: fixed key range C0..C8 and zoom; add zoom/scroll-to-notes if people need more.
-const LO: u8 = 12;
-const HI: u8 = 108;
+const LO: u8 = 0;
+const HI: u8 = 127;
 const KEY_H: f32 = 14.0;
 const KEYS_W: f32 = 48.0;
 const VEL_H: f32 = 60.0;

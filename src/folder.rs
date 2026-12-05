@@ -30,6 +30,11 @@ pub fn create(dir: &Path, exe: &Path) -> Result<(), String> {
     write_new(&dir.join("herramientas/LEEME.md"), "# Herramientas de esta canción\n\n")
 }
 
+/// Where to keep the open project before replacing it: its own file, or the autosave if untitled.
+pub fn stash_path(file: Option<&Path>) -> PathBuf {
+    file.map(Path::to_path_buf).unwrap_or_else(|| crate::settings::config_dir().join("autosave.estudio"))
+}
+
 /// `<project folder>/samples` for a project file.
 pub fn samples_dir(project_file: &Path) -> PathBuf {
     project_file.parent().unwrap_or(Path::new(".")).join("samples")
@@ -70,6 +75,12 @@ mod tests {
         create(&d, Path::new("estudio")).unwrap();
         assert_eq!(std::fs::read_to_string(d.join("CLAUDE.md")).unwrap(), "mío");
         assert_eq!(std::fs::read_to_string(d.join(PROJECT_FILE)).unwrap(), "{}");
+    }
+
+    #[test]
+    fn stash_goes_to_file_or_autosave() {
+        assert_eq!(stash_path(Some(Path::new("C:/c/proyecto.estudio"))), PathBuf::from("C:/c/proyecto.estudio"));
+        assert_eq!(stash_path(None), crate::settings::config_dir().join("autosave.estudio"));
     }
 
     #[test]

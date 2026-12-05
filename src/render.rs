@@ -132,6 +132,9 @@ impl Renderer {
         self.mode
     }
     pub fn play(&mut self) {
+        if self.mode == PlayMode::Song && self.tick >= self.p.song_len_ticks() as f64 {
+            self.tick = 0.0;
+        }
         self.playing = true;
         self.resync = true;
     }
@@ -224,7 +227,7 @@ impl Renderer {
                     if p.tracks.get(c.track).is_none_or(|t| t.mute) {
                         continue;
                     }
-                    let (cs, ce) = (c.start as f64, (c.start + c.len) as f64);
+                    let (cs, ce) = (c.start as f64, c.start as f64 + c.len as f64);
                     if ce <= t0 || cs >= t1 {
                         continue;
                     }
@@ -492,6 +495,24 @@ mod tests {
         assert!(r.playing());
         run(&mut r, 50000); // 16 steps at 120 bpm = 2 s = 88200 frames
         assert!(!r.playing());
+    }
+
+    #[test]
+    fn play_after_song_end_restarts() {
+        let mut p = base();
+        p.tempo = 240.0;
+        step(&mut p, 0, 0);
+        let pat = p.patterns[0].id;
+        p.clips.push(Clip { id: 500, track: 0, start: 0, len: 16 * STEP, source: ClipSource::Pattern { pattern: pat } });
+        let mut r = renderer(p);
+        r.set_mode(PlayMode::Song);
+        r.play();
+        run(&mut r, 60000); // song is 1 s
+        assert!(!r.playing());
+        r.play();
+        run(&mut r, 1024);
+        assert!(r.playing());
+        assert!(r.tick() < 100.0, "{}", r.tick());
     }
 
     #[test]

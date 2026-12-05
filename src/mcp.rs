@@ -10,7 +10,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Estudio es un DAW estilo FL Studio que controlas por completo con estas herramientas; el usuario ve cada cambio en directo y puede deshacerlo con Ctrl+Z. \
 Flujo: get_project → apply (lotes de órdenes; cada lote es un paso de deshacer) → transport play → analyze_mix para revisar niveles → export. \
-Usa screenshot para ver la interfaz. Tiempo en ticks: 96 por negra, 24 por paso de 1/16. Nota 60 = C4.";
+Usa screenshot para ver la interfaz y get_settings/set_settings para los ajustes. new_project y open_project no se deshacen con Ctrl+Z: el proyecto anterior se guarda antes. Tiempo en ticks: 96 por negra, 24 por paso de 1/16. Nota 60 = C4.";
 
 const APPLY_DOC: &str = r#"Aplica un lote de órdenes al proyecto (todas o ninguna; un paso de deshacer). Devuelve los ids creados en orden.
 Unidades: tiempo en ticks (PPQ 96; 1 paso 1/16 = 24 ticks; 1 compás 4/4 = 384). key MIDI 0..127 (60 = C4). volume lineal 0..2 (0.8 por defecto). pan -1..1. velocity 0..1.
@@ -45,6 +45,8 @@ pub fn tools() -> Value {
         tool("open_project", "Abre un proyecto .estudio.", json!({ "path": { "type": "string" } }), &["path"]),
         tool("new_project", "Proyecto nuevo (kick, snare, clap, hat, synth y un patrón vacío).", json!({}), &[]),
         tool("screenshot", "Captura la ventana de la app y la devuelve como imagen.", json!({}), &[]),
+        tool("get_settings", "Ajustes de la app (tema, audio, carpetas de samples, ffmpeg, autoguardado…) y dispositivos de audio disponibles.", json!({}), &[]),
+        tool("set_settings", "Cambia ajustes: pasa solo los campos a cambiar, con los nombres de get_settings (p. ej. {\"ffmpeg_path\":\"C:/ffmpeg/bin/ffmpeg.exe\"} o {\"sample_dirs\":[\"C:/samples\"]}).", json!({}), &[]),
     ] })
 }
 
@@ -109,9 +111,16 @@ pub fn ensure_project(port: u16, file: &Path, spawn: bool) -> Result<(), String>
     if current.is_some_and(|c| same_path(c, file)) {
         return Ok(());
     }
-    if current.is_some() {
-        call(port, "save", json!({}), false)?;
-    }
+    match current {
+        Some(_) => call(port, "save", json!({}), false)?,
+        // Untitled work is never dropped: keep it next to the settings.
+        None => {
+            let secs = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs());
+            let stash = crate::settings::config_dir().join(format!("sin-titulo-{secs}.estudio"));
+            std::fs::create_dir_all(crate::settings::config_dir()).map_err(|e| e.to_string())?;
+            call(port, "save", json!({ "path": stash }), false)?
+        }
+    };
     call(port, "open", json!({ "path": file }), false).map(|_| ())
 }
 
@@ -139,7 +148,8 @@ fn call_tool(port: u16, name: &str, args: Value, spawn: bool) -> Result<Value, S
         "save_project" => ("save", args),
         "open_project" => ("open", args),
         "new_project" => ("new", Value::Null),
-        "undo" | "redo" | "list_sounds" => (name, Value::Null),
+        "undo" | "redo" | "list_sounds" | "get_settings" => (name, Value::Null),
+        "set_settings" => ("set_settings", json!({ "settings": args })),
         "screenshot" => {
             let r = call(port, "screenshot", json!({}), spawn)?;
             let path = r["path"].as_str().ok_or("captura sin ruta")?;
@@ -154,7 +164,13 @@ fn call_tool(port: u16, name: &str, args: Value, spawn: bool) -> Result<Value, S
 }
 
 /// Handles one JSON-RPC line. `None` for notifications.
+#[cfg(test)]
 pub fn handle_line(line: &str, port: u16, spawn: bool) -> Option<String> {
+    handle_line_in(line, port, spawn, None)
+}
+
+/// Like `handle_line`; with `project`, every tool call first makes sure the app shows that project.
+pub fn handle_line_in(line: &str, port: u16, spawn: bool, project: Option<&Path>) -> Option<String> {
     let v: Value = match serde_json::from_str(line) {
         Ok(v) => v,
         Err(e) => return Some(json!({ "jsonrpc": "2.0", "id": null, "error": { "code": -32700, "message": e.to_string() } }).to_string()),
@@ -173,7 +189,11 @@ pub fn handle_line(line: &str, port: u16, spawn: bool) -> Option<String> {
         "tools/call" => {
             let name = v["params"]["name"].as_str().unwrap_or("");
             let args = v["params"].get("arguments").cloned().unwrap_or(json!({}));
-            match call_tool(port, name, args, spawn) {
+            let ready = match project {
+                Some(f) => ensure_project(port, f, spawn).map_err(|e| format!("No pude abrir el proyecto de esta carpeta en Estudio: {e}")),
+                None => Ok(()),
+            };
+            match ready.and_then(|_| call_tool(port, name, args, spawn)) {
                 Ok(content) => json!({ "content": content, "isError": false }),
                 Err(e) => json!({ "content": [{ "type": "text", "text": e }], "isError": true }),
             }
@@ -185,7 +205,7 @@ pub fn handle_line(line: &str, port: u16, spawn: bool) -> Option<String> {
 
 pub fn run() -> std::io::Result<()> {
     let port = Settings::load().port;
-    let mut synced = false;
+    let project = folder_project();
     let stdin = std::io::stdin();
     let mut out = std::io::stdout();
     for line in stdin.lock().lines() {
@@ -193,14 +213,7 @@ pub fn run() -> std::io::Result<()> {
         if line.trim().is_empty() {
             continue;
         }
-        if !synced && line.contains("\"tools/call\"") {
-            if let Some(f) = folder_project() {
-                synced = ensure_project(port, &f, true).is_ok();
-            } else {
-                synced = true;
-            }
-        }
-        if let Some(resp) = handle_line(&line, port, true) {
+        if let Some(resp) = handle_line_in(&line, port, true, project.as_deref()) {
             writeln!(out, "{resp}")?;
             out.flush()?;
         }
@@ -217,7 +230,7 @@ mod tests {
     fn tools_list_has_all_tools() {
         let t = tools();
         let names: Vec<&str> = t["tools"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot"] {
+        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot", "get_settings", "set_settings"] {
             assert!(names.contains(&n), "{n}");
         }
         for x in t["tools"].as_array().unwrap() {
@@ -274,9 +287,19 @@ mod tests {
         let seen = fake_app(47914, Some("C:/cancion/proyecto.estudio"));
         ensure_project(47914, Path::new("C:/cancion/proyecto.estudio"), false).unwrap();
         assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["get_project"]);
+        // An untitled project is stashed before switching, never dropped.
         let seen = fake_app(47915, None);
         ensure_project(47915, Path::new("C:/cancion/proyecto.estudio"), false).unwrap();
-        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["get_project", "open"]);
+        assert_eq!(seen.try_iter().collect::<Vec<_>>(), ["get_project", "save", "open"]);
+    }
+
+    #[test]
+    fn tool_call_refused_when_folder_project_unreachable() {
+        let line = r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"apply","arguments":{"commands":[]}}}"#;
+        let out = handle_line_in(line, 1, false, Some(Path::new("C:/cancion/proyecto.estudio"))).unwrap();
+        let v: serde_json::Value = serde_json::from_str(&out).unwrap();
+        assert_eq!(v["result"]["isError"], true);
+        assert!(v["result"]["content"][0]["text"].as_str().unwrap().contains("proyecto"), "{v}");
     }
 
     #[test]
