@@ -1,46 +1,151 @@
-# Estudio
+<div align="center">
 
-DAW estilo FL Studio escrito en Rust y controlado al 100 % por Claude Code (MCP). Lo puedes usar a mano y, a la vez, Claude puede hacerlo todo: crear canales, escribir notas, arreglar, mezclar y exportar.
+# 🎛️ Claude Studio
 
-## Instalar
+### Un DAW estilo FL Studio, escrito en Rust, que Claude Code controla al 100 %
 
-Necesitas Rust (1.91 o superior) y ffmpeg en el PATH (para MP3 y MP4).
+*Tú haces música con el ratón. Claude la hace con órdenes. En la misma ventana, a la vez.*
+
+[![Descargar para Windows](https://img.shields.io/badge/Descargar-Windows%20x64-3dd6a8?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/bonaquegar-sudo/Claude-Studio/releases/latest/download/estudio-windows-x64.zip)
+
+![Rust](https://img.shields.io/badge/Rust-100%25-b7410e?style=flat-square&logo=rust)
+![MCP](https://img.shields.io/badge/MCP-Claude%20Code-d97757?style=flat-square)
+![Formatos](https://img.shields.io/badge/exporta-WAV%20·%20MP3%20·%20MP4-3dd6a8?style=flat-square)
+![Plataforma](https://img.shields.io/badge/Windows-10%20%2F%2011-0078d4?style=flat-square)
+
+<img src="docs/img/estudio.png" alt="Claude Studio: navegador, playlist y channel rack" width="900">
+
+</div>
+
+---
+
+> **"Hazme un beat boom bap a 90 BPM con acordes de jazz."**
+> Claude crea los canales, programa la batería, escribe los acordes en el piano roll, arregla la canción en la playlist, mezcla mirando los niveles y te la exporta a MP3. Tú lo ves pasar en directo, lo retocas a mano y, si no te gusta, **Ctrl+Z**.
+
+## ✨ Qué tiene
+
+| | |
+|---|---|
+| 🥁 **Channel rack** | Secuenciador de pasos con knobs de volumen y pan, swing y patrones de hasta 1024 pasos |
+| 🎹 **Piano roll** | Notas con arrastre, redimensionado, rejilla y carril de velocidad |
+| 🎼 **Playlist** | Clips de patrón y de audio, con vista previa de notas y forma de onda |
+| 🎚️ **Mezclador** | Pistas con fader, pan, mute/solo, vúmetros y cadena de efectos |
+| 🔊 **Sonidos** | Sinte sustractivo, batería sintetizada (kick, snare, clap, hats, 808) y sampler WAV/MP3/FLAC |
+| 🌀 **Efectos** | EQ, compresor, reverb, delay, distorsión y filtro |
+| 💾 **Exportar** | WAV de 24 bits, MP3 y MP4 con forma de onda |
+| 🎨 **Ajustes** | Color de acento, fondo, escala, fuente, audio, autoguardado, carpetas de samples… |
+
+## 🤖 Claude puede hacerlo todo
+
+Todo lo que tú haces en la interfaz, Claude lo hace por órdenes MCP: las mismas órdenes, el mismo historial de deshacer.
+
+- **Componer**: canales, patrones, notas, arreglo, tempo y swing.
+- **Mezclar con oídos de números**: `analyze_mix` le da el pico y el RMS de cada pista, para dejar el master limpio sin saturar.
+- **Ver la app**: `screenshot` le devuelve una captura de la ventana.
+- **Exportar** a WAV, MP3 o MP4.
+- **Crear lo que falte**: si le pides algo que la app no trae (trocear un loop, generar un sonido, procesar un audio…), Claude escribe la herramienta en la carpeta de la canción y carga el resultado.
+
+Trae recetas para **trap, boom bap, jazz rap, lo-fi, R&B, breakbeat, drum & bass, reggaeton y house**.
+
+## 📁 Una canción = una carpeta
 
 ```powershell
+estudio nuevo "$env:USERPROFILE\Desktop\mi-trap"
+```
+
+```
+mi-trap/
+├── proyecto.estudio     el proyecto
+├── samples/             sonidos de esta canción (salen en el navegador)
+├── herramientas/        scripts que Claude crea para esta canción
+├── plugins/             reservado para plugins externos
+├── exports/             tus WAV, MP3 y MP4
+├── CLAUDE.md            las reglas de Claude en esta carpeta
+└── .mcp.json            conecta Claude Code con la app
+```
+
+Abre Claude Code en esa carpeta y pídele lo que quieras. Cada canción vive aislada: las herramientas y los sonidos de una no se mezclan con los de otra.
+
+## 🚀 Instalar
+
+### Opción A: descargar (sin compilar)
+
+1. Descarga **[estudio-windows-x64.zip](https://github.com/bonaquegar-sudo/Claude-Studio/releases/latest/download/estudio-windows-x64.zip)** y descomprímelo.
+2. Clic derecho en `instalar.ps1` → **Ejecutar con PowerShell**. Copia la app a `%LOCALAPPDATA%\Programs\Estudio` y la añade a tu PATH.
+3. Abre una terminal nueva y crea tu primera canción:
+
+   ```powershell
+   estudio nuevo "$env:USERPROFILE\Desktop\mi-beat"
+   cd "$env:USERPROFILE\Desktop\mi-beat"
+   claude
+   ```
+
+   La primera vez, Claude Code te pedirá aprobar el servidor `estudio` del proyecto.
+
+> Para exportar a **MP3 y MP4** necesitas [ffmpeg](https://ffmpeg.org/download.html) en el PATH (o su ruta en Ajustes). WAV funciona sin nada más.
+
+### Opción B: compilar
+
+Con [Rust](https://rustup.rs) 1.91 o superior:
+
+```powershell
+git clone https://github.com/bonaquegar-sudo/Claude-Studio.git
+cd Claude-Studio
 cargo install --path .
 ```
 
-Esto deja `estudio.exe` en `%USERPROFILE%\.cargo\bin`.
+## ⌨️ Atajos
 
-## Una canción = una carpeta
+| Tecla | Acción |
+|---|---|
+| `Espacio` | Play / stop |
+| `Ctrl+Z` · `Ctrl+Y` | Deshacer · rehacer |
+| `Ctrl+S` | Guardar |
+| `F5` | Modo canción |
+| `F6` · `F7` · `F9` | Channel rack · piano roll · mezclador |
 
-```powershell
-estudio nuevo "C:\Musica\mi-trap"
-```
-
-Crea la carpeta con `proyecto.estudio`, `samples/`, `herramientas/`, `plugins/`, `exports/`, `CLAUDE.md`, el skill de géneros y un `.mcp.json` que conecta Claude Code con Estudio. Abre Claude Code en esa carpeta y pídele lo que quieras ("hazme un beat boom bap a 90", "pásalo a trap", "expórtalo a MP3"). La primera vez, Claude Code te pedirá aprobar el servidor `estudio` del proyecto.
-
-Cada carpeta es independiente: las herramientas y los sonidos que Claude crea para una canción no se mezclan con los de otra.
-
-## Usarlo a mano
-
-`estudio` (o `estudio <carpeta>`) abre la app.
-
-- Espacio: play/stop · Ctrl+Z / Ctrl+Y: deshacer/rehacer · Ctrl+S: guardar
-- F5: canción · F6: channel rack · F7: piano roll · F9: mezclador
-
-Los ajustes (tema, colores, escala, audio, carpetas de samples, ffmpeg, puerto) están en el menú Ajustes y se guardan en `%APPDATA%\estudio\settings.json`.
-
-## Conectar Claude fuera de una carpeta de proyecto
+## 🔌 Usar Claude fuera de una carpeta de canción
 
 ```powershell
-claude mcp add estudio -- "$env:USERPROFILE\.cargo\bin\estudio.exe" mcp
+claude mcp add estudio -- estudio mcp
 ```
 
-## Desarrollo
+<details>
+<summary><b>Herramientas MCP disponibles</b></summary>
+
+| Herramienta | Qué hace |
+|---|---|
+| `get_project` | Estado del proyecto en JSON (completo o por partes) |
+| `apply` | Lista de órdenes atómica: un solo paso de deshacer |
+| `undo` · `redo` | Deshacer y rehacer |
+| `list_sounds` | Presets, instrumentos y samples disponibles |
+| `transport` | Play, stop, posición y modo patrón/canción |
+| `export` | WAV, MP3 o MP4 |
+| `analyze_mix` | Pico y RMS por pista y del master |
+| `save_project` · `open_project` · `new_project` | Archivos de proyecto |
+| `screenshot` | Captura de la ventana |
+| `get_settings` · `set_settings` | Ajustes de la app |
+
+</details>
+
+## 🛠️ Cómo está hecho
+
+Un solo binario en Rust: **egui** para la interfaz, **cpal** para el audio, **symphonia** para leer samples y **hound** para el WAV. El mismo motor suena en directo y exporta, así que lo exportado suena idéntico a lo que oyes. `estudio mcp` es un puente MCP por stdio que habla con la app abierta por TCP local (`127.0.0.1:47800`) y la abre si no lo está.
 
 ```powershell
-cargo test
+cargo test                       # tests
+cargo test -- --include-ignored  # también la exportación con ffmpeg
 ```
 
-`cargo test -- --include-ignored` incluye la exportación con ffmpeg.
+## 🗺️ Próximamente
+
+- [x] **Fase 1:** núcleo (rack, piano roll, playlist, mezclador, exportar, MCP)
+- [ ] **Fase 2:** automatización, más efectos y presets, temas
+- [ ] **Fase 3:** plugins VST3 / CLAP por carpeta de canción
+- [ ] **Fase 4:** importar canciones, detectar BPM y tonalidad, separar pistas, remix por género
+
+---
+
+<div align="center">
+<sub>Proyecto personal, no oficial; no está afiliado a Anthropic ni a Image-Line. Hecho con Rust y Claude Code.</sub>
+</div>
