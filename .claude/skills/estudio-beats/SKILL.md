@@ -21,7 +21,8 @@ description: Use when making beats, songs or remixes in Estudio (the Rust DAW) v
 5. Bajo, acordes y melodía en patrones aparte (`add_pattern`), para poder arreglar.
 6. Arreglo en la playlist con `add_clip`: intro (4–8 compases), estrofa, estribillo… Una pista por elemento (0 batería, 1 bajo, 2 acordes, 3 melodía).
 7. Mezcla (un `peak_db` de 0.0 en el master = está saturando: baja volúmenes de canales o del master): reverb y delay en las pistas melódicas, compresor en la batería, EQ cortando graves (`low_db` negativo) en todo lo que no sea kick o bajo. `analyze_mix` y ajusta hasta tener el master con pico ≈ -1 dB.
-8. `transport` con `{"action":"play","mode":{"mode":"song"}}`, luego `save_project` y `export` si te lo piden.
+8. Automatiza para que el tema respire (`set_automation`): filtro paso bajo que se abre en la intro (efecto filter, param `cutoff` de 300 a 16000 en 4–8 compases), fade de volumen de la pista en las entradas, y `limiter` (ceiling_db -1) en el master al final de la cadena.
+9. `transport` con `{"action":"play","mode":{"mode":"song"}}`, luego `save_project` y `export` si te lo piden.
 
 ## Recetas por género
 

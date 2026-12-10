@@ -31,7 +31,11 @@
 | 🎼 **Playlist** | Clips de patrón y de audio, con vista previa de notas y forma de onda |
 | 🎚️ **Mezclador** | Pistas con fader, pan, mute/solo, vúmetros y cadena de efectos |
 | 🔊 **Sonidos** | Sinte sustractivo, batería sintetizada (kick, snare, clap, hats, 808) y sampler WAV/MP3/FLAC |
-| 🌀 **Efectos** | EQ, compresor, reverb, delay, distorsión y filtro |
+| 🌀 **Efectos** | EQ, compresor, reverb, delay, distorsión, filtro, chorus, limitador y bitcrusher |
+| 📈 **Automatización** | Carriles para volumen, paneo y cualquier parámetro de efecto, editables a mano o por Claude |
+| 🔌 **Plugins VST3** | Instrumentos y efectos externos por canción, con su propia ventana |
+| 🎤 **Remix con IA** | Detecta BPM y tonalidad, separa voz, batería, bajo y resto (Demucs) y lo reconstruye en otro género |
+| 🎨 **Temas** | Seis temas de color además de acento, fondo, escala y tamaño de letra a medida |
 | 💾 **Exportar** | WAV de 24 bits, MP3 y MP4 con forma de onda |
 | 🎨 **Ajustes** | Color de acento, fondo, escala, fuente, audio, autoguardado, carpetas de samples… |
 
@@ -58,7 +62,7 @@ mi-trap/
 ├── proyecto.estudio     el proyecto
 ├── samples/             sonidos de esta canción (salen en el navegador)
 ├── herramientas/        scripts que Claude crea para esta canción
-├── plugins/             reservado para plugins externos
+├── plugins/             plugins VST3 de esta canción
 ├── exports/             tus WAV, MP3 y MP4
 ├── CLAUDE.md            las reglas de Claude en esta carpeta
 └── .mcp.json            conecta Claude Code con la app
@@ -140,9 +144,10 @@ cargo test -- --include-ignored  # también la exportación con ffmpeg
 ## 🗺️ Próximamente
 
 - [x] **Fase 1:** núcleo (rack, piano roll, playlist, mezclador, exportar, MCP)
-- [ ] **Fase 2:** automatización, más efectos y presets, temas
-- [ ] **Fase 3:** plugins VST3 / CLAP por carpeta de canción
-- [ ] **Fase 4:** importar canciones, detectar BPM y tonalidad, separar pistas, remix por género
+- [x] **Fase 2:** automatización (volumen, paneo y parámetros de efectos), chorus, limitador y bitcrusher, 12 presets más, 6 temas
+- [x] **Fase 3:** plugins VST3 (instrumentos y efectos) por carpeta de canción, con su ventana propia
+- [x] **Fase 4:** importar canciones, detectar BPM y tonalidad, separar pistas con IA (Demucs), remix por género
+- [ ] **Siguiente:** plugins CLAP, cambiar el tempo del audio (time-stretch), audio en estéreo
 
 ---
 

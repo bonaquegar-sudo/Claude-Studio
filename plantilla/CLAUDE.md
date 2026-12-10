@@ -7,7 +7,7 @@ Esta carpeta es **una canción**. Aquí trabajas con Estudio (el DAW estilo FL S
 - `proyecto.estudio`: el proyecto. Estudio lo abre al conectarte y lo autoguarda. Guárdalo con `save_project` al terminar cada parte.
 - `samples/`: sonidos de esta canción (y las canciones a remezclar; `separate_stems` deja aquí sus pistas, en `samples/stems/`). Lo que pongas aquí aparece en el navegador de la app. Cárgalo con `add_channel` y `{"type":"sampler","path":"<ruta absoluta>"}`.
 - `herramientas/`: tus propias herramientas (ver más abajo).
-- `plugins/`: reservado para plugins externos.
+- `plugins/`: plugins VST3 (`.vst3`) de esta canción. Si te piden un sonido que Estudio no tiene, descarga un plugin gratuito de su web oficial y descomprímelo aquí; `list_plugins` lo encuentra. Úsalo con `add_channel` (`{"type":"plugin","path":...}`) o `add_effect`, mira sus parámetros con `plugin_info`, cámbialos con `set_plugin_params` y enséñaselo al usuario con `open_plugin_window`.
 - `exports/`: exporta aquí (`export` con `path` en esta carpeta).
 
 Todo lo que crees o instales para esta canción va **dentro de esta carpeta**. No toques otras carpetas ni instales nada a nivel global.
@@ -18,8 +18,9 @@ Todo lo que crees o instales para esta canción va **dentro de esta carpeta**. N
 2. Sigue el skill `estudio-beats` para el género que te pidan.
 3. Construye por partes con `apply`: un lote por sección (batería, bajo, acordes, melodía, arreglo). Cada lote es un paso de deshacer.
 4. `transport` play para que el usuario lo escuche, y `screenshot` si necesitas ver la interfaz. Los ajustes de la app (carpetas de samples, ffmpeg, audio…) se leen y cambian con `get_settings`/`set_settings`.
-5. `analyze_mix`: el pico del master debe quedar cerca de -1 dB, sin pistas por encima de 0. Ajusta con `set_mixer` y `set_channel`.
-6. `save_project` y, si te lo piden, `export` a `exports/`.
+5. Da vida al arreglo con `set_automation`: subidas de filtro, entradas con fade de volumen, paneos que se mueven (`get_project {section:"automation"}` para verlas).
+6. `analyze_mix`: el pico del master debe quedar cerca de -1 dB, sin pistas por encima de 0. Ajusta con `set_mixer` y `set_channel`.
+7. `save_project` y, si te lo piden, `export` a `exports/`.
 
 ## Si a Estudio le falta algo: crea la herramienta
 
