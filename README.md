@@ -15,12 +15,36 @@
 
 <img src="docs/img/estudio.png" alt="Claude Studio: navegador, playlist y channel rack" width="900">
 
+<table>
+  <tr>
+    <td align="center"><img src="docs/img/piano.jpg" width="440" alt="Piano roll con acordes de jazz"><br><sub><b>Piano roll</b> · acordes Dm9 – G13 – Cmaj9</sub></td>
+    <td align="center"><img src="docs/img/mixer.jpg" width="440" alt="Mezclador con reverb y EQ en la pista Keys"><br><sub><b>Mezclador</b> · faders, mute/solo y efectos por pista</sub></td>
+  </tr>
+</table>
+
 </div>
 
 ---
 
 > **"Hazme un beat boom bap a 90 BPM con acordes de jazz."**
 > Claude crea los canales, programa la batería, escribe los acordes en el piano roll, arregla la canción en la playlist, mezcla mirando los niveles y te la exporta a MP3. Tú lo ves pasar en directo, lo retocas a mano y, si no te gusta, **Ctrl+Z**.
+
+## 🎬 Así se ve en la práctica
+
+Este beat de jazz rap lo ha montado Claude **solo con órdenes MCP**, sin tocar el ratón:
+
+<div align="center">
+<img src="docs/img/playlist.jpg" width="900" alt="Playlist con 16 compases: batería, bajo y acordes">
+</div>
+
+1. `apply` → 88 BPM, swing 0.4 y batería boom bap en el patrón 1 (kick, snare, clap y hats con velocidades variadas).
+2. `apply` → canales **Keys**, **Bajo** y **Pad** con sus presets, y dos patrones nuevos: *Acordes* (Dm9 – G13 – Cmaj9 – A7♭9) y *Bajo*.
+3. `apply` → arreglo de 16 compases: batería y acordes desde el principio, el bajo entra en el compás 5.
+4. `apply` → mezcla: reverb y EQ en las keys, reverb larga en el pad, compresor en el kick y un poco de distorsión en la snare.
+5. `analyze_mix` → el master llegaba a **0 dB** (saturando); Claude baja el master y la batería y vuelve a medir: **-2,8 dB**.
+6. `save_project` y `export` → `exports/demo.wav`.
+
+Cada `apply` es **un solo paso de deshacer**, así que puedes volver atrás sección a sección.
 
 ## ✨ Qué tiene
 
@@ -103,7 +127,7 @@ cargo install --path .
 | Tecla | Acción |
 |---|---|
 | `Espacio` | Play / stop |
-| `Ctrl+Z` · `Ctrl+Y` | Deshacer · rehacer |
+| `Ctrl+Z` · `Ctrl+Y` (o `Ctrl+Shift+Z`) | Deshacer · rehacer |
 | `Ctrl+S` | Guardar |
 | `F5` | Modo canción |
 | `F6` · `F7` · `F9` | Channel rack · piano roll · mezclador |
@@ -128,13 +152,56 @@ claude mcp add estudio -- estudio mcp
 | `analyze_mix` | Pico y RMS por pista y del master |
 | `save_project` · `open_project` · `new_project` | Archivos de proyecto |
 | `screenshot` | Captura de la ventana |
-| `get_settings` · `set_settings` | Ajustes de la app |
+| `get_settings` · `set_settings` | Ajustes de la app (también el tema) |
+| `analyze_audio` | BPM, primer pulso y tonalidad de una canción |
+| `separate_stems` | Separa voz, batería, bajo y resto con IA (Demucs) |
+| `list_plugins` · `plugin_info` · `open_plugin_window` | Plugins VST3 de la canción y sus parámetros |
 
 </details>
+
+## 📋 Requisitos
+
+| | |
+|---|---|
+| Sistema | Windows 10 / 11 (x64) |
+| Claude | [Claude Code](https://claude.com/claude-code) para que Claude controle la app (la app funciona sin él) |
+| Exportar MP3 / MP4 | [ffmpeg](https://ffmpeg.org/download.html) en el PATH o configurado en Ajustes |
+| Compilar | [Rust](https://rustup.rs) 1.91 o superior |
+| Separar pistas | Python 3 en el PATH (la primera vez se instalan PyTorch y Demucs; con GPU NVIDIA va mucho más rápido) |
 
 ## 🛠️ Cómo está hecho
 
 Un solo binario en Rust: **egui** para la interfaz, **cpal** para el audio, **symphonia** para leer samples y **hound** para el WAV. El mismo motor suena en directo y exporta, así que lo exportado suena idéntico a lo que oyes. `estudio mcp` es un puente MCP por stdio que habla con la app abierta por TCP local (`127.0.0.1:47800`) y la abre si no lo está.
+
+```mermaid
+flowchart LR
+    CC[Claude Code] <-->|MCP por stdio| B[estudio mcp]
+    B <-->|TCP 127.0.0.1:47800| APP
+    U[🖱️ Tú] --> UI
+    subgraph APP[Estudio · un solo binario]
+        UI[Interfaz egui] --> CMD[Órdenes + historial<br/>deshacer / rehacer]
+        CMD --> P[(Proyecto)]
+        P --> M[Motor de audio]
+        M --> OUT[🔊 cpal]
+        M --> EXP[WAV · MP3 · MP4]
+    end
+```
+
+Tú y Claude pasáis por **las mismas órdenes**: por eso todo lo que hace Claude se ve en directo y se puede deshacer con Ctrl+Z.
+
+| Carpeta | Qué hay |
+|---|---|
+| `src/ui/` | Channel rack, piano roll, playlist, mezclador, navegador y ajustes |
+| `src/dsp/` | Sinte, batería sintetizada, sampler y efectos |
+| `src/plugins.rs` | Carga y ejecución de plugins VST3 |
+| `src/analysis.rs` · `src/stems.rs` | Detección de BPM y tonalidad, y separación de pistas |
+| `src/command.rs` | Las órdenes y el historial de deshacer |
+| `src/mcp.rs` · `src/server.rs` | Puente MCP y servidor TCP local |
+| `src/render.rs` · `src/export.rs` | Render y exportación |
+| `plantilla/CLAUDE.md` | Las reglas que recibe Claude en cada carpeta de canción |
+| `.claude/skills/estudio-beats/` | Recetas por género para Claude |
+
+Unas 7.000 líneas de Rust con 72 tests.
 
 ```powershell
 cargo test                       # tests
