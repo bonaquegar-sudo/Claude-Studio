@@ -136,6 +136,20 @@ fn check_effect(e: &Effect) -> Result<(), String> {
             range("cutoff", cutoff, 20.0, 20000.0)?;
             range("resonance", resonance, 0.0, 1.0)?;
         }
+        Effect::Chorus { rate, depth, mix } => {
+            range("rate", rate, 0.05, 10.0)?;
+            range("depth", depth, 0.0, 1.0)?;
+            range("mix", mix, 0.0, 1.0)?;
+        }
+        Effect::Limiter { ceiling_db, release_ms } => {
+            range("ceiling_db", ceiling_db, -24.0, 0.0)?;
+            range("release_ms", release_ms, 1.0, 1000.0)?;
+        }
+        Effect::Bitcrusher { bits, downsample, mix } => {
+            range("bits", bits, 1.0, 16.0)?;
+            range("downsample", downsample, 1.0, 64.0)?;
+            range("mix", mix, 0.0, 1.0)?;
+        }
         Effect::Plugin { ref params, .. } => check_params(params)?,
     }
     Ok(())

@@ -74,7 +74,13 @@ enum State {
     Delay { buf: [Vec<f32>; 2], i: usize, len: usize },
     Distortion,
     Filter([Biquad; 2]),
+    Chorus { buf: [Vec<f32>; 2], i: usize, phase: f32 },
+    Limiter { gain: f32 },
+    Crush { held: (f32, f32), n: usize },
 }
+
+const CHORUS_BASE_S: f32 = 0.015;
+const CHORUS_DEPTH_S: f32 = 0.008;
 
 /// One stateful stereo effect.
 pub struct FxUnit {
@@ -112,6 +118,12 @@ impl FxUnit {
             }
             Effect::Distortion { .. } => State::Distortion,
             Effect::Filter { mode, cutoff, resonance } => State::Filter([filt(mode, cutoff, resonance, sr), filt(mode, cutoff, resonance, sr)]),
+            Effect::Chorus { .. } => {
+                let n = ((CHORUS_BASE_S + CHORUS_DEPTH_S) * sr) as usize + 2;
+                State::Chorus { buf: [vec![0.0; n], vec![0.0; n]], i: 0, phase: 0.0 }
+            }
+            Effect::Limiter { .. } => State::Limiter { gain: 1.0 },
+            Effect::Bitcrusher { .. } => State::Crush { held: (0.0, 0.0), n: 0 },
             // Processed in blocks by the renderer through the plugin pool.
             Effect::Plugin { .. } => State::Distortion,
         };
@@ -201,6 +213,40 @@ impl FxUnit {
                 (l * (1.0 - mix) + d(l) * mix, r * (1.0 - mix) + d(r) * mix)
             }
             (_, State::Filter(f)) => (f[0].process(l), f[1].process(r)),
+            (Effect::Chorus { rate, depth, mix }, State::Chorus { buf, i, phase }) => {
+                let n = buf[0].len();
+                buf[0][*i] = l;
+                buf[1][*i] = r;
+                let sr = self.sr;
+                let mut tap = |side: usize, off: f32| {
+                    let lfo = 0.5 + 0.5 * (*phase + off).sin();
+                    let d = (CHORUS_BASE_S + CHORUS_DEPTH_S * depth * lfo) * sr;
+                    let pos = (*i as f32 - d).rem_euclid(n as f32);
+                    let (a, f) = (pos as usize % n, pos.fract());
+                    buf[side][a] * (1.0 - f) + buf[side][(a + 1) % n] * f
+                };
+                let (wl, wr) = (tap(0, 0.0), tap(1, std::f32::consts::FRAC_PI_2));
+                *i = (*i + 1) % n;
+                *phase = (*phase + std::f32::consts::TAU * rate / sr) % std::f32::consts::TAU;
+                (l * (1.0 - mix) + wl * mix, r * (1.0 - mix) + wr * mix)
+            }
+            (Effect::Limiter { ceiling_db, release_ms }, State::Limiter { gain }) => {
+                let c = db_to_lin(*ceiling_db);
+                let peak = l.abs().max(r.abs());
+                let target = if peak > c { c / peak } else { 1.0 };
+                // Instant attack (never over the ceiling), exponential release back to unity.
+                *gain = if target < *gain { target } else { target + coef(*release_ms, self.sr) * (*gain - target) };
+                (l * *gain, r * *gain)
+            }
+            (Effect::Bitcrusher { bits, downsample, mix }, State::Crush { held, n }) => {
+                if *n == 0 {
+                    let lv = 2f32.powf(bits.clamp(1.0, 16.0) - 1.0);
+                    let q = |x: f32| (x * lv).round() / lv;
+                    *held = (q(l), q(r));
+                }
+                *n = (*n + 1) % (downsample.round().max(1.0) as usize);
+                (l * (1.0 - mix) + held.0 * mix, r * (1.0 - mix) + held.1 * mix)
+            }
             _ => (l, r),
         }
     }
@@ -223,7 +269,41 @@ mod tests {
             Effect::Filter { mode: FilterMode::LowPass, cutoff: 800.0, resonance: 0.9 },
             Effect::Filter { mode: FilterMode::HighPass, cutoff: 800.0, resonance: 0.5 },
             Effect::Filter { mode: FilterMode::BandPass, cutoff: 800.0, resonance: 0.5 },
+            Effect::Chorus { rate: 5.0, depth: 1.0, mix: 1.0 },
+            Effect::Limiter { ceiling_db: -12.0, release_ms: 50.0 },
+            Effect::Bitcrusher { bits: 2.0, downsample: 32.0, mix: 1.0 },
         ]
+    }
+
+    fn sine(i: usize) -> f32 {
+        (i as f32 * 440.0 * std::f32::consts::TAU / SR).sin()
+    }
+
+    #[test]
+    fn limiter_holds_the_ceiling() {
+        let mut fx = FxUnit::new(&Effect::Limiter { ceiling_db: -6.0, release_ms: 50.0 }, SR, 120.0);
+        let c = db_to_lin(-6.0);
+        for i in 0..44100 {
+            let (l, r) = fx.process(sine(i) * 2.0, sine(i) * 2.0);
+            assert!(l.abs() <= c + 1e-4 && r.abs() <= c + 1e-4, "{i}: {l}");
+        }
+    }
+
+    #[test]
+    fn bitcrusher_quantizes_and_holds() {
+        let mut fx = FxUnit::new(&Effect::Bitcrusher { bits: 2.0, downsample: 4.0, mix: 1.0 }, SR, 120.0);
+        let out: Vec<f32> = (0..400).map(|i| fx.process(sine(i) * 0.9, 0.0).0).collect();
+        assert!(out.iter().all(|v| [-1.0, -0.5, 0.0, 0.5, 1.0].iter().any(|q| (v - q).abs() < 1e-6)), "{:?}", &out[..8]);
+        assert!(out.chunks(4).all(|c| c.iter().all(|v| *v == c[0])));
+    }
+
+    #[test]
+    fn chorus_changes_the_signal_but_keeps_its_level() {
+        let mut fx = FxUnit::new(&Effect::Chorus { rate: 1.0, depth: 0.5, mix: 0.5 }, SR, 120.0);
+        let x: Vec<f32> = (0..44100).map(|i| sine(i) * 0.5).collect();
+        let y: Vec<f32> = x.iter().map(|v| fx.process(*v, *v).0).collect();
+        assert!(x.iter().zip(&y).skip(2000).any(|(a, b)| (a - b).abs() > 0.05));
+        assert!((rms(&y[2000..]) / rms(&x[2000..])) > 0.5);
     }
 
     #[test]

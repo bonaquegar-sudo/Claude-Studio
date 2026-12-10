@@ -16,6 +16,9 @@ pub fn effect_defaults() -> Vec<(&'static str, Effect)> {
         ("Delay", Effect::Delay { time_beats: 0.75, feedback: 0.35, mix: 0.25 }),
         ("Distorsión", Effect::Distortion { drive: 0.4, mix: 0.6 }),
         ("Filtro", Effect::Filter { mode: FilterMode::LowPass, cutoff: 2000.0, resonance: 0.2 }),
+        ("Chorus", Effect::Chorus { rate: 0.8, depth: 0.5, mix: 0.4 }),
+        ("Limitador", Effect::Limiter { ceiling_db: -1.0, release_ms: 80.0 }),
+        ("Bitcrusher", Effect::Bitcrusher { bits: 8.0, downsample: 4.0, mix: 0.5 }),
     ]
 }
 
@@ -27,6 +30,9 @@ fn effect_name(e: &Effect) -> &'static str {
         Effect::Delay { .. } => "Delay",
         Effect::Distortion { .. } => "Distorsión",
         Effect::Filter { .. } => "Filtro",
+        Effect::Chorus { .. } => "Chorus",
+        Effect::Limiter { .. } => "Limitador",
+        Effect::Bitcrusher { .. } => "Bitcrusher",
         Effect::Plugin { .. } => "Plugin",
     }
 }
@@ -68,6 +74,20 @@ fn effect_ui(ui: &mut egui::Ui, e: &mut Effect) -> (Option<egui::Response>, bool
         Effect::Distortion { drive, mix } => {
             k(ui, drive, 0.0..=1.0, 0.4, "Drive");
             k(ui, mix, 0.0..=1.0, 0.6, "Mezcla");
+        }
+        Effect::Chorus { rate, depth, mix } => {
+            k(ui, rate, 0.05..=10.0, 0.8, "Velocidad");
+            k(ui, depth, 0.0..=1.0, 0.5, "Profund.");
+            k(ui, mix, 0.0..=1.0, 0.4, "Mezcla");
+        }
+        Effect::Limiter { ceiling_db, release_ms } => {
+            k(ui, ceiling_db, -24.0..=0.0, -1.0, "Techo dB");
+            k(ui, release_ms, 1.0..=1000.0, 80.0, "Release");
+        }
+        Effect::Bitcrusher { bits, downsample, mix } => {
+            k(ui, bits, 1.0..=16.0, 8.0, "Bits");
+            k(ui, downsample, 1.0..=64.0, 4.0, "Reducción");
+            k(ui, mix, 0.0..=1.0, 0.5, "Mezcla");
         }
         Effect::Filter { mode, cutoff, resonance } => {
             let before = *mode;
