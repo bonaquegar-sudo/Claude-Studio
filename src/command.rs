@@ -644,7 +644,7 @@ mod tests {
     #[test]
     fn presets_are_valid_channels() {
         let mut p = Project::new_default();
-        assert!(presets().len() >= 10);
+        assert!(presets().len() >= 25);
         for (name, inst) in presets() {
             apply(&mut p, Command::AddChannel { name: name.into(), instrument: inst, mixer_track: None }).unwrap();
         }
