@@ -72,6 +72,15 @@ pub fn call(port: u16, method: &str, params: Value, spawn: bool) -> Result<Value
             {
                 use std::os::windows::process::CommandExt;
                 cmd.creation_flags(0x0000_0008); // DETACHED_PROCESS
+                // Windows hands every inheritable handle to the child, Stdio::null() or not: without
+                // this the app would keep our stdout pipe open and the MCP client would never see EOF.
+                use std::os::windows::io::AsRawHandle;
+                unsafe extern "system" {
+                    fn SetHandleInformation(h: *mut std::ffi::c_void, mask: u32, flags: u32) -> i32;
+                }
+                for h in [std::io::stdin().as_raw_handle(), std::io::stdout().as_raw_handle(), std::io::stderr().as_raw_handle()] {
+                    unsafe { SetHandleInformation(h, 1, 0) }; // HANDLE_FLAG_INHERIT off
+                }
             }
             cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
             cmd.spawn().map_err(|e| format!("No pude abrir Estudio: {e}"))?;
