@@ -186,6 +186,15 @@ pub enum Voice {
     Synth(synth::SynthVoice),
     Drum(drums::DrumVoice),
     Sample(sampler::SampleVoice),
+    /// A note for an external plugin: makes no sound itself, the renderer turns it into MIDI.
+    Midi(MidiVoice),
+}
+
+pub struct MidiVoice {
+    pub key: u8,
+    pub velocity: f32,
+    /// 0 note-on pending, 1 sounding, 2 note-off pending, 3 done.
+    pub stage: u8,
 }
 
 impl Voice {
@@ -198,12 +207,14 @@ impl Voice {
             Instrument::Sampler { path, root_key } => {
                 Voice::Sample(sampler::SampleVoice::new(samples.get(path)?, *root_key, key, velocity, sr))
             }
+            Instrument::Plugin { .. } => Voice::Midi(MidiVoice { key, velocity, stage: 0 }),
         })
     }
     pub fn note_off(&mut self) {
         match self {
             Voice::Synth(v) => v.note_off(),
             Voice::Drum(_) | Voice::Sample(_) => {}
+            Voice::Midi(m) => m.stage = if m.stage == 0 { 3 } else { m.stage.max(2) },
         }
     }
     pub fn next(&mut self) -> f32 {
@@ -211,6 +222,7 @@ impl Voice {
             Voice::Synth(v) => v.next(),
             Voice::Drum(v) => v.next(),
             Voice::Sample(v) => v.next(),
+            Voice::Midi(_) => 0.0,
         }
     }
     pub fn done(&self) -> bool {
@@ -218,6 +230,7 @@ impl Voice {
             Voice::Synth(v) => v.done(),
             Voice::Drum(v) => v.done(),
             Voice::Sample(v) => v.done(),
+            Voice::Midi(m) => m.stage == 3,
         }
     }
 }

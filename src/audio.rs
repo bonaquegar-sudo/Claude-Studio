@@ -8,6 +8,7 @@ use std::sync::{mpsc, Arc, Mutex};
 
 pub enum AudioMsg {
     Project(Arc<Project>, Arc<SampleCache>),
+    Plugins(crate::plugins::Instances),
     Mode(PlayMode),
     Play,
     Stop,
@@ -74,6 +75,7 @@ impl Audio {
                         match m {
                             // ponytail: old Arc<Project> may be freed here, on the audio thread; move drops to a GC channel if clicks appear.
                             AudioMsg::Project(p, s) => r.set_project(p, s),
+                            AudioMsg::Plugins(pl) => r.set_plugins(pl),
                             AudioMsg::Mode(m) => r.set_mode(m),
                             AudioMsg::Play => r.play(),
                             AudioMsg::Stop => r.stop(),

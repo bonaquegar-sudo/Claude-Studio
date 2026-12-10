@@ -27,6 +27,7 @@ fn effect_name(e: &Effect) -> &'static str {
         Effect::Delay { .. } => "Delay",
         Effect::Distortion { .. } => "Distorsión",
         Effect::Filter { .. } => "Filtro",
+        Effect::Plugin { .. } => "Plugin",
     }
 }
 
@@ -78,6 +79,9 @@ fn effect_ui(ui: &mut egui::Ui, e: &mut Effect) -> (Option<egui::Response>, bool
             k(ui, cutoff, 20.0..=20000.0, 2000.0, "Cutoff");
             k(ui, resonance, 0.0..=1.0, 0.2, "Reso");
             discrete = *mode != before;
+        }
+        Effect::Plugin { path, .. } => {
+            ui.label(path.file_stem().unwrap_or_default().to_string_lossy());
         }
     });
     (changed, discrete)
@@ -171,6 +175,11 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label(RichText::new(effect_name(e)).strong());
+                        if let Effect::Plugin { id, .. } = e {
+                            if ui.small_button("Abrir").clicked() {
+                                app.open_plugin_editor(*id);
+                            }
+                        }
                         if ui.small_button("×").clicked() {
                             let _ = app.exec(vec![Command::RemoveEffect { track: t, index: idx }]);
                         }
@@ -191,6 +200,15 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     for (n, e) in effect_defaults() {
                         if ui.button(n).clicked() {
                             let _ = app.exec(vec![Command::AddEffect { track: t, effect: e }]);
+                            ui.close();
+                        }
+                    }
+                    if !app.plugin_files.is_empty() {
+                        ui.separator();
+                    }
+                    for f in app.plugin_files.clone() {
+                        if ui.button(f.file_stem().unwrap_or_default().to_string_lossy()).clicked() {
+                            let _ = app.exec(vec![Command::AddEffect { track: t, effect: Effect::Plugin { id: 0, path: f, params: Default::default(), state: None } }]);
                             ui.close();
                         }
                     }

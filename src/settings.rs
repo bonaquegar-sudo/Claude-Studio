@@ -15,6 +15,9 @@ pub struct Settings {
     /// 0 = off.
     pub autosave_minutes: u32,
     pub sample_dirs: Vec<PathBuf>,
+    /// Extra folders with .vst3 plugins (the project's plugins/ and the system VST3 folder are always scanned).
+    #[serde(default)]
+    pub plugin_dirs: Vec<PathBuf>,
     pub ffmpeg_path: PathBuf,
     pub port: u16,
     pub undo_limit: usize,
@@ -32,6 +35,7 @@ impl Default for Settings {
             default_bpm: 140.0,
             autosave_minutes: 5,
             sample_dirs: vec![],
+            plugin_dirs: vec![],
             ffmpeg_path: "ffmpeg".into(),
             port: 47800,
             undo_limit: 100,

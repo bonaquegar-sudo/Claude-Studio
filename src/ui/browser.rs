@@ -15,6 +15,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                     }
                 }
             });
+            egui::CollapsingHeader::new("Plugins VST3").default_open(true).show(ui, |ui| {
+                if app.plugin_files.is_empty() {
+                    ui.label(RichText::new("Pon plugins .vst3 en plugins/ del proyecto").weak());
+                }
+                for f in app.plugin_files.clone() {
+                    let name = f.file_stem().unwrap_or_default().to_string_lossy().to_string();
+                    if ui.selectable_label(false, &name).on_hover_text(format!("{}\nClic: añadir como instrumento · Efectos: desde el mezclador", f.display())).clicked() {
+                        add_channel(app, name, Instrument::Plugin { path: f, params: Default::default(), state: None });
+                    }
+                }
+            });
             egui::CollapsingHeader::new("Samples").default_open(true).show(ui, |ui| {
                 if app.settings.sample_dirs.is_empty() {
                     ui.label(RichText::new("Añade carpetas en Ajustes").weak());

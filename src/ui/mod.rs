@@ -65,6 +65,9 @@ pub struct App {
     requests: Option<mpsc::Receiver<crate::server::Pending>>,
     /// Problems Claude should hear about with its next `apply` (e.g. samples that failed to load).
     pub warnings: Vec<String>,
+    pub plugins: crate::plugins::PluginPool,
+    pub plugin_files: Vec<PathBuf>,
+    plugin_windows: Vec<vst3_host::PluginWindow>,
     failed_samples: std::collections::HashSet<PathBuf>,
 }
 
@@ -101,6 +104,9 @@ impl App {
             frames: 0,
             requests: None,
             warnings: vec![],
+            plugins: Default::default(),
+            plugin_files: vec![],
+            plugin_windows: vec![],
             failed_samples: Default::default(),
             settings,
         };
@@ -230,6 +236,13 @@ impl App {
             self.notify(e.clone());
         }
         self.warnings.extend(errors);
+        let sr = self.audio.as_ref().map_or(44100, |a| a.sample_rate) as f64;
+        let perr = self.plugins.sync(&self.history.project, sr);
+        if let Some(e) = perr.last() {
+            self.notify(e.clone());
+        }
+        self.warnings.extend(perr);
+        self.send(AudioMsg::Plugins(self.plugins.instances()));
         self.send(AudioMsg::Project(Arc::new(self.history.project.clone()), self.samples.clone()));
     }
 
@@ -296,7 +309,7 @@ impl App {
     pub fn save(&mut self, path: Option<&Path>) -> Result<PathBuf, String> {
         let path = path.map(Path::to_path_buf).or_else(|| self.file.clone()).ok_or("sin ruta para guardar")?;
         let path = if path.extension().is_none() { path.with_extension("estudio") } else { path };
-        let s = serde_json::to_string_pretty(self.project()).unwrap();
+        let s = serde_json::to_string_pretty(&self.plugins.capture(self.project())).unwrap();
         std::fs::write(&path, s).map_err(|e| format!("no se pudo guardar {}: {e}", path.display()))?;
         self.file = Some(path.clone());
         Ok(path)
@@ -347,7 +360,7 @@ impl App {
 
     /// Exports on a worker thread; `reply` (if any) receives the result too.
     pub fn export_bg(&mut self, path: PathBuf, fmt: Format, mode: PlayMode, reply: Option<mpsc::Sender<Result<serde_json::Value, String>>>) {
-        let (p, s, ff, tx) = (self.project().clone(), self.samples.clone(), self.settings.ffmpeg_path.clone(), self.jobs_tx.clone());
+        let (p, s, ff, tx) = (self.plugins.capture(self.project()), self.samples.clone(), self.settings.ffmpeg_path.clone(), self.jobs_tx.clone());
         self.notify("Exportando…");
         std::thread::spawn(move || {
             let r = export::export(&p, s, mode, &path, fmt, &ff);
@@ -370,7 +383,7 @@ impl App {
         if let Some(d) = path.parent() {
             let _ = std::fs::create_dir_all(d);
         }
-        std::fs::write(&path, serde_json::to_string_pretty(self.project()).unwrap()).map_err(|e| format!("no se pudo guardar {}: {e}", path.display()))
+        std::fs::write(&path, serde_json::to_string_pretty(&self.plugins.capture(self.project())).unwrap()).map_err(|e| format!("no se pudo guardar {}: {e}", path.display()))
     }
 
     /// Applies a partial settings change (from Claude) as the settings window would.
@@ -437,8 +450,29 @@ impl App {
         });
     }
 
+    /// Opens the plugin's own window (instrument: channel id; effect: its `id`).
+    pub fn open_plugin_editor(&mut self, id: u32) {
+        let Some(pl) = self.plugins.get(id).cloned() else {
+            return self.notify("el plugin no está cargado");
+        };
+        let mut w = vst3_host::PluginWindow::new(pl);
+        match w.open() {
+            Ok(()) => self.plugin_windows.push(w),
+            Err(e) => self.notify(format!("el plugin no tiene ventana: {e}")),
+        }
+    }
+
+    /// .vst3 plugins in the project's plugins/, the settings' folders and the system VST3 folder.
+    pub fn refresh_plugins(&mut self) {
+        let mut dirs: Vec<PathBuf> = self.file.as_deref().and_then(Path::parent).map(|d| d.join("plugins")).into_iter().collect();
+        dirs.extend(self.settings.plugin_dirs.iter().cloned());
+        self.plugin_files = crate::plugins::scan(&dirs);
+        self.plugins.clear_failed();
+    }
+
     pub fn refresh_samples(&mut self) {
         self.failed_samples.clear();
+        self.refresh_plugins();
         fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
             let Ok(rd) = std::fs::read_dir(dir) else { return };
             for e in rd.flatten() {
@@ -570,6 +604,7 @@ impl eframe::App for App {
                 self.meters = m;
             }
         }
+        self.plugin_windows.retain(|w| w.is_open() && !w.closed_by_user());
         self.shortcuts(ctx);
         self.autosave();
 

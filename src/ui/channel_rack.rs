@@ -236,6 +236,13 @@ pub fn instrument_window(app: &mut App, ctx: &egui::Context) {
                     let _ = app.exec(vec![c]);
                 }
             }
+            Instrument::Plugin { path, .. } => {
+                ui.label(RichText::new(path.file_stem().unwrap_or_default().to_string_lossy()).strong());
+                ui.label(RichText::new(path.display().to_string()).small().weak());
+                if ui.button("Abrir ventana del plugin").clicked() {
+                    app.open_plugin_editor(id);
+                }
+            }
             Instrument::Sampler { path, root_key } => {
                 ui.label(path.display().to_string());
                 let mut new = None;

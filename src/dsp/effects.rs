@@ -112,6 +112,8 @@ impl FxUnit {
             }
             Effect::Distortion { .. } => State::Distortion,
             Effect::Filter { mode, cutoff, resonance } => State::Filter([filt(mode, cutoff, resonance, sr), filt(mode, cutoff, resonance, sr)]),
+            // Processed in blocks by the renderer through the plugin pool.
+            Effect::Plugin { .. } => State::Distortion,
         };
         let mut fx = FxUnit { e: e.clone(), sr, st };
         fx.update(e, tempo);
@@ -149,6 +151,14 @@ impl FxUnit {
             _ => {}
         }
         self.e = e.clone();
+    }
+
+    /// The plugin instance this unit stands for, if it is an external plugin.
+    pub fn plugin_id(&self) -> Option<u32> {
+        match self.e {
+            Effect::Plugin { id, .. } => Some(id),
+            _ => None,
+        }
     }
 
     pub fn process(&mut self, l: f32, r: f32) -> (f32, f32) {

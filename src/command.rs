@@ -38,6 +38,14 @@ pub enum Command {
     AddEffect { track: usize, effect: Effect },
     SetEffect { track: usize, index: usize, effect: Effect },
     RemoveEffect { track: usize, index: usize },
+    /// Merges parameter values (normalized 0..1) into a plugin: an instrument (`channel`) or an effect (`track` + `index`).
+    SetPluginParams {
+        channel: Option<u32>,
+        track: Option<usize>,
+        index: Option<usize>,
+        #[serde(deserialize_with = "param_keys")]
+        params: std::collections::BTreeMap<u32, f64>,
+    },
 }
 
 pub const STEP_VELOCITY: f32 = 0.8;
@@ -128,6 +136,16 @@ fn check_effect(e: &Effect) -> Result<(), String> {
             range("cutoff", cutoff, 20.0, 20000.0)?;
             range("resonance", resonance, 0.0, 1.0)?;
         }
+        Effect::Plugin { ref params, .. } => check_params(params)?,
+    }
+    Ok(())
+}
+
+fn check_params(params: &std::collections::BTreeMap<u32, f64>) -> Result<(), String> {
+    for (id, v) in params {
+        if !(0.0..=1.0).contains(v) {
+            return Err(format!("parámetro {id} del plugin fuera de rango 0..1: {v}"));
+        }
     }
     Ok(())
 }
@@ -154,6 +172,7 @@ fn check_instrument(i: &Instrument) -> Result<(), String> {
                 return Err("root_key fuera de rango".into());
             }
         }
+        Instrument::Plugin { params, .. } => check_params(params)?,
     }
     Ok(())
 }
@@ -297,13 +316,43 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
             if m.effects.len() >= 8 {
                 return Err("máximo 8 efectos por pista".into());
             }
-            m.effects.push(effect);
+            let mut effect = effect;
+            if let Effect::Plugin { id: id @ 0, .. } = &mut effect {
+                *id = p.next_id;
+                p.next_id += 1;
+            }
+            p.mixer[t].effects.push(effect);
         }
         Command::SetEffect { track, index, effect } => {
             check_effect(&effect)?;
             let t = mixer_ok(p, track)?;
             let m = &mut p.mixer[t];
-            *m.effects.get_mut(index).ok_or(format!("efecto {index} no existe"))? = effect;
+            let slot = m.effects.get_mut(index).ok_or(format!("efecto {index} no existe"))?;
+            let mut effect = effect;
+            if let (Effect::Plugin { id: new @ 0, .. }, Effect::Plugin { id: old, .. }) = (&mut effect, &*slot) {
+                *new = *old;
+            }
+            *slot = effect;
+        }
+        Command::SetPluginParams { channel, track, index, params } => {
+            check_params(&params)?;
+            let target = match (channel, track, index) {
+                (Some(id), _, _) => match p.channels.iter_mut().find(|c| c.id == id).map(|c| &mut c.instrument) {
+                    Some(Instrument::Plugin { params, .. }) => params,
+                    Some(_) => return Err(format!("el canal {id} no es un plugin")),
+                    None => return Err(format!("canal {id} no existe")),
+                },
+                (None, Some(t), Some(i)) => {
+                    let t = mixer_ok(p, t)?;
+                    match p.mixer[t].effects.get_mut(i) {
+                        Some(Effect::Plugin { params, .. }) => params,
+                        Some(_) => return Err(format!("el efecto {i} de la pista {t} no es un plugin")),
+                        None => return Err(format!("efecto {i} no existe")),
+                    }
+                }
+                _ => return Err("indica channel, o track e index".into()),
+            };
+            target.extend(params);
         }
         Command::RemoveEffect { track, index } => {
             let t = mixer_ok(p, track)?;
@@ -440,6 +489,32 @@ mod tests {
 
     fn kick(p: &Project) -> u32 {
         p.channels[0].id
+    }
+
+    #[test]
+    fn plugin_effects_get_ids_and_params_merge() {
+        let mut p = Project::new_default();
+        let fx = Effect::Plugin { id: 0, path: "C:/plugins/OTT.vst3".into(), params: Default::default(), state: None };
+        apply(&mut p, Command::AddEffect { track: 1, effect: fx.clone() }).unwrap();
+        let Effect::Plugin { id, .. } = p.mixer[1].effects[0] else { panic!() };
+        assert!(id > 0);
+        // set_effect keeps the instance id when Claude sends 0
+        apply(&mut p, Command::SetEffect { track: 1, index: 0, effect: fx }).unwrap();
+        assert!(matches!(p.mixer[1].effects[0], Effect::Plugin { id: i, .. } if i == id));
+        apply(&mut p, Command::SetPluginParams { channel: None, track: Some(1), index: Some(0), params: [(7, 0.25)].into() }).unwrap();
+        apply(&mut p, Command::SetPluginParams { channel: None, track: Some(1), index: Some(0), params: [(9, 1.0)].into() }).unwrap();
+        let Effect::Plugin { params, .. } = &p.mixer[1].effects[0] else { panic!() };
+        assert_eq!(params.len(), 2);
+        assert!(apply(&mut p, Command::SetPluginParams { channel: None, track: Some(1), index: Some(0), params: [(1, 1.5)].into() }).is_err());
+
+        let synth = apply(&mut p, Command::AddChannel { name: "Dexed".into(), instrument: Instrument::Plugin { path: "C:/plugins/Dexed.vst3".into(), params: Default::default(), state: None }, mixer_track: None }).unwrap().unwrap();
+        apply(&mut p, Command::SetPluginParams { channel: Some(synth), track: None, index: None, params: [(3, 0.5)].into() }).unwrap();
+        assert!(matches!(&p.channel(synth).unwrap().instrument, Instrument::Plugin { params, .. } if params[&3] == 0.5));
+        // a non-plugin target is refused
+        let k = kick(&p);
+        assert!(apply(&mut p, Command::SetPluginParams { channel: Some(k), track: None, index: None, params: [(3, 0.5)].into() }).is_err());
+        let back: Project = serde_json::from_str(&serde_json::to_string(&p).unwrap()).unwrap();
+        assert_eq!(back, p);
     }
 
     #[test]

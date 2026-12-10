@@ -64,6 +64,10 @@ pub struct Renderer {
     fx: Vec<Vec<FxUnit>>,
     bus: Vec<[[f32; SUB]; 2]>,
     acc: Vec<Acc>,
+    plugins: crate::plugins::Instances,
+    /// MIDI for plugin instruments in this slice: (channel, event, frame).
+    midi: Vec<(u32, vst3_host::midi::MidiEvent, i32)>,
+    pio: vst3_host::AudioBuffers,
 }
 
 fn pan_gains(vol: f32, pan: f32) -> (f32, f32) {
@@ -85,6 +89,9 @@ impl Renderer {
             fx: vec![],
             bus: vec![],
             acc: vec![],
+            plugins: Default::default(),
+            midi: Vec::with_capacity(256),
+            pio: vst3_host::AudioBuffers::new(2, 2, SUB, sr as f64),
         };
         let p = r.p.clone();
         r.set_project(p, r.samples.clone());
@@ -123,6 +130,10 @@ impl Renderer {
         self.acc.resize(p.mixer.len(), Acc::default());
         self.p = p;
         self.samples = samples;
+    }
+
+    pub fn set_plugins(&mut self, p: crate::plugins::Instances) {
+        self.plugins = p;
     }
 
     pub fn set_mode(&mut self, m: PlayMode) {
@@ -320,6 +331,17 @@ impl Renderer {
                 if v.cut {
                     break;
                 }
+                if let (Voice::Midi(m), Some(ch)) = (&mut v.voice, v.channel) {
+                    use vst3_host::midi::{MidiChannel, MidiEvent};
+                    let (note, velocity) = (m.key.min(127), (m.velocity * 127.0).round().clamp(1.0, 127.0) as u8);
+                    match m.stage {
+                        0 if !mute => self.midi.push((ch, MidiEvent::NoteOn { channel: MidiChannel::Ch1, note, velocity }, i as i32)),
+                        2 => self.midi.push((ch, MidiEvent::NoteOff { channel: MidiChannel::Ch1, note, velocity: 0 }, i as i32)),
+                        _ => {}
+                    }
+                    m.stage = match m.stage { 0 => 1, 2 => 3, s => s };
+                    continue;
+                }
                 let s = v.voice.next();
                 if !mute {
                     bus[0][i] += s * gl;
@@ -329,6 +351,24 @@ impl Renderer {
         }
         self.voices.retain(|v| v.delay > 0 || !(v.cut || v.voice.done()));
 
+        // Plugin instruments: one block each with this slice's MIDI, into their mixer track.
+        for c in &self.chans {
+            let Some(pl) = self.plugins.get(&c.id) else { continue };
+            for ch in self.pio.inputs.iter_mut().chain(self.pio.outputs.iter_mut()) {
+                ch[..n].fill(0.0);
+            }
+            self.pio.block_size = n;
+            let id = c.id;
+            if crate::plugins::run(pl, &mut self.pio, self.midi.iter().filter(|m| m.0 == id).map(|m| (m.1, m.2))) && !c.mute {
+                let bus = &mut self.bus[c.mixer];
+                for i in 0..n {
+                    bus[0][i] += self.pio.outputs[0][i] * c.gl;
+                    bus[1][i] += self.pio.outputs[1][i] * c.gr;
+                }
+            }
+        }
+        self.midi.clear();
+
         let p = &self.p;
         let any_solo = p.mixer.iter().skip(1).any(|m| m.solo);
         for t in (0..p.mixer.len()).rev() {
@@ -336,12 +376,30 @@ impl Renderer {
             let silent = t > 0 && (m.mute || (any_solo && !m.solo));
             let (gl, gr) = pan_gains(m.volume, m.pan);
             let mut bus = self.bus[t];
+            for fx in &mut self.fx[t] {
+                match fx.plugin_id().and_then(|id| self.plugins.get(&id)) {
+                    Some(pl) => {
+                        self.pio.block_size = n;
+                        for c in 0..2 {
+                            self.pio.inputs[c][..n].copy_from_slice(&bus[c][..n]);
+                            self.pio.outputs[c][..n].fill(0.0);
+                        }
+                        if crate::plugins::run(pl, &mut self.pio, std::iter::empty()) {
+                            for c in 0..2 {
+                                bus[c][..n].copy_from_slice(&self.pio.outputs[c][..n]);
+                            }
+                        }
+                    }
+                    None => {
+                        for i in 0..n {
+                            (bus[0][i], bus[1][i]) = fx.process(bus[0][i], bus[1][i]);
+                        }
+                    }
+                }
+            }
             let acc = &mut self.acc[t];
             for i in 0..n {
                 let (mut l, mut r) = (bus[0][i], bus[1][i]);
-                for fx in &mut self.fx[t] {
-                    (l, r) = fx.process(l, r);
-                }
                 l *= gl;
                 r *= gr;
                 if silent {

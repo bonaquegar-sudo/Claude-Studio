@@ -39,6 +39,10 @@ fn length_ticks(p: &Project, mode: PlayMode) -> u32 {
 fn run(p: &Project, s: Arc<SampleCache>, mode: PlayMode, sr: u32) -> (Vec<f32>, Vec<Meter>) {
     let mut r = Renderer::new(sr);
     r.set_project(Arc::new(p.clone()), s);
+    // Fresh instances (the live ones belong to the audio thread), from the state saved in `p`.
+    let mut pool = crate::plugins::PluginPool::default();
+    pool.sync(p, sr as f64);
+    r.set_plugins(pool.instances());
     r.set_mode(mode);
     r.play();
     let secs = length_ticks(p, mode) as f64 / PPQ as f64 * 60.0 / p.tempo as f64;
@@ -193,5 +197,46 @@ mod tests {
         let id = p.patterns[0].id;
         let frames = render_offline(&p, Arc::default(), PlayMode::Pattern { id }, EXPORT_SR).len() / 2;
         assert_eq!(frames, 88200 + 2 * EXPORT_SR as usize);
+    }
+}
+
+#[cfg(test)]
+mod plugin_tests {
+    use super::*;
+    use crate::project::*;
+
+    /// Needs a real VST3 instrument: ESTUDIO_TEST_VST3=C:/.../Dexed.vst3
+    #[test]
+    #[ignore]
+    fn vst3_instrument_sounds_in_export() {
+        let path = std::env::var("ESTUDIO_TEST_VST3").expect("ESTUDIO_TEST_VST3");
+        let mut p = Project::new_default();
+        let id = p.channels[0].id;
+        p.channels[0].instrument = Instrument::Plugin { path: path.into(), params: Default::default(), state: None };
+        let pat = p.patterns[0].id;
+        p.patterns[0].notes = vec![Note { channel: id, key: 60, start: 0, len: 96 * 2, velocity: 0.9 }, Note { channel: id, key: 64, start: 96 * 2, len: 96 * 2, velocity: 0.9 }];
+        let x = render_offline(&p, Arc::default(), PlayMode::Pattern { id: pat }, EXPORT_SR);
+        let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!(peak > 0.01, "el plugin no sonó (pico {peak})");
+    }
+
+    /// Needs a real VST3 effect: ESTUDIO_TEST_VST3_FX=C:/.../Effect.vst3
+    #[test]
+    #[ignore]
+    fn vst3_effect_processes_a_track() {
+        let path = std::env::var("ESTUDIO_TEST_VST3_FX").expect("ESTUDIO_TEST_VST3_FX");
+        let mut p = Project::new_default();
+        let (id, pat) = (p.channels[4].id, p.patterns[0].id); // Synth on mixer track 5
+        p.patterns[0].notes = vec![Note { channel: id, key: 60, start: 0, len: 96 * 4, velocity: 0.9 }];
+        crate::command::apply(&mut p, crate::command::Command::AddEffect { track: 5, effect: Effect::Plugin { id: 0, path: path.clone().into(), params: Default::default(), state: None } }).unwrap();
+        let mut pool = crate::plugins::PluginPool::default();
+        assert!(pool.sync(&p, 44100.0).is_empty());
+        let Effect::Plugin { id: fx, .. } = p.mixer[5].effects[0] else { panic!() };
+        let info = crate::plugins::describe(&pool.get(fx).unwrap().lock().unwrap());
+        println!("{info}");
+        assert!(!info["params"].as_array().unwrap().is_empty());
+        let x = render_offline(&p, Arc::default(), PlayMode::Pattern { id: pat }, EXPORT_SR);
+        assert!(x.iter().all(|v| v.is_finite()));
+        assert!(x.iter().fold(0f32, |m, v| m.max(v.abs())) > 0.01, "silencio tras el efecto");
     }
 }

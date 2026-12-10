@@ -16,7 +16,7 @@ const APPLY_DOC: &str = r#"Aplica un lote de órdenes al proyecto (todas o ningu
 Unidades: tiempo en ticks (PPQ 96; 1 paso 1/16 = 24 ticks; 1 compás 4/4 = 384). key MIDI 0..127 (60 = C4). volume lineal 0..2 (0.8 por defecto). pan -1..1. velocity 0..1.
 Órdenes (campo "op"):
 - set_tempo {bpm 20..999} · set_swing {amount 0..1}
-- add_channel {name, instrument, mixer_track?} → id. instrument: {"type":"synth", osc1, osc2 (sine|saw|square|triangle|noise), osc2_detune (semitonos), osc_mix 0..1, attack, decay, release (s), sustain 0..1, cutoff Hz, resonance 0..1, glide} | {"type":"drum","kind":"kick|snare|clap|hat_closed|hat_open|bass808","tune":1,"decay":1} | {"type":"sampler","path":"C:/...wav","root_key":60}. Los drums suenan a su tono con key 60 (bass808 usa la nota real: tócalo con add_notes en keys 24..48).
+- add_channel {name, instrument, mixer_track?} → id. instrument: {"type":"synth", osc1, osc2 (sine|saw|square|triangle|noise), osc2_detune (semitonos), osc_mix 0..1, attack, decay, release (s), sustain 0..1, cutoff Hz, resonance 0..1, glide} | {"type":"drum","kind":"kick|snare|clap|hat_closed|hat_open|bass808","tune":1,"decay":1} | {"type":"sampler","path":"C:/...wav","root_key":60} | {"type":"plugin","path":"C:/.../Synth.vst3"} (instrumento VST3 externo; ver list_plugins y plugin_info). Los drums suenan a su tono con key 60 (bass808 usa la nota real: tócalo con add_notes en keys 24..48).
 - remove_channel {id} · set_channel {id, name?, instrument?, volume?, pan?, mute?, mixer_track?}
 - add_pattern {name, length_steps} → id · remove_pattern {id} · set_pattern {id, name?, length_steps?}
 - toggle_step {pattern, channel, step} (paso del channel rack: nota key 60, 1/16)
@@ -24,7 +24,8 @@ Unidades: tiempo en ticks (PPQ 96; 1 paso 1/16 = 24 ticks; 1 compás 4/4 = 384).
 - add_clip {track 0..7, start, len?, source:{"type":"pattern","pattern":id} | {"type":"audio","path":"...","offset":0}} → id (len por defecto = largo del patrón)
 - move_clip {id, track, start} · remove_clip {id} · set_track {track, name?, mute?}
 - set_mixer {track (0 = master, 1..8), name?, volume?, pan?, mute?, solo?}
-- add_effect {track, effect} · set_effect {track, index, effect} · remove_effect {track, index}. effect: {"type":"eq",low_db,mid_db,high_db (±24)} | {"type":"compressor",threshold_db,ratio,attack_ms,release_ms} | {"type":"reverb",size,mix} | {"type":"delay",time_beats,feedback,mix} | {"type":"distortion",drive,mix} | {"type":"filter","mode":"low_pass|high_pass|band_pass",cutoff,resonance}"#;
+- add_effect {track, effect} · set_effect {track, index, effect} · remove_effect {track, index}. effect: {"type":"eq",low_db,mid_db,high_db (±24)} | {"type":"compressor",threshold_db,ratio,attack_ms,release_ms} | {"type":"reverb",size,mix} | {"type":"delay",time_beats,feedback,mix} | {"type":"distortion",drive,mix} | {"type":"filter","mode":"low_pass|high_pass|band_pass",cutoff,resonance} | {"type":"plugin","path":"C:/.../Efecto.vst3"} (efecto VST3 externo).
+- set_plugin_params {channel} o {track, index}, params: {"<id>": valor 0..1, …} → cambia parámetros de un plugin (ids y nombres con plugin_info). Lo que el usuario toque en la ventana del plugin se guarda con el proyecto."#;
 
 fn tool(name: &str, desc: &str, props: Value, required: &[&str]) -> Value {
     json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": required } })
@@ -47,6 +48,8 @@ pub fn tools() -> Value {
         tool("screenshot", "Captura la ventana de la app y la devuelve como imagen.", json!({}), &[]),
         tool("analyze_audio", "Analiza un archivo de audio (una canción para remezclar): devuelve bpm, tonalidad (key.name, p. ej. \"La menor\"; key.tonic 0=Do…11=Si; key.minor) y duración en segundos.", json!({ "path": { "type": "string", "description": "Ruta absoluta del WAV/MP3/FLAC" } }), &["path"]),
         tool("separate_stems", "Separa una canción en 4 pistas con IA (Demucs): drums, bass, other, vocals. Devuelve la ruta WAV de cada una, guardadas en samples/stems/ del proyecto. Tarda segundos con GPU; la primera vez instala Demucs (~3 GB, varios minutos).", json!({ "path": { "type": "string", "description": "Ruta absoluta de la canción" } }), &["path"]),
+        tool("list_plugins", "Plugins VST3 disponibles (.vst3): los de plugins/ de la carpeta del proyecto, las carpetas de ajustes (plugin_dirs) y la carpeta VST3 del sistema.", json!({}), &[]),
+        tool("plugin_info", "Nombre y parámetros de un plugin cargado (id, nombre, valor 0..1, texto que muestra el plugin). Instrumento: {channel}. Efecto: {track, index}.", json!({ "channel": { "type": "integer" }, "track": { "type": "integer" }, "index": { "type": "integer" } }), &[]),
         tool("get_settings", "Ajustes de la app (tema, audio, carpetas de samples, ffmpeg, autoguardado…) y dispositivos de audio disponibles.", json!({}), &[]),
         tool("set_settings", "Cambia ajustes: pasa solo los campos a cambiar, con los nombres de get_settings (p. ej. {\"ffmpeg_path\":\"C:/ffmpeg/bin/ffmpeg.exe\"} o {\"sample_dirs\":[\"C:/samples\"]}).", json!({}), &[]),
     ] })
@@ -159,7 +162,8 @@ fn call_tool(port: u16, name: &str, args: Value, spawn: bool) -> Result<Value, S
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             return Ok(json!([{ "type": "image", "data": base64(&bytes), "mimeType": "image/png" }]));
         }
-        "get_project" | "apply" | "transport" | "export" | "analyze_mix" | "analyze_audio" | "separate_stems" => (name, args),
+        "get_project" | "apply" | "transport" | "export" | "analyze_mix" | "analyze_audio" | "separate_stems" | "plugin_info" => (name, args),
+        "list_plugins" => (name, Value::Null),
         _ => return Err(format!("herramienta desconocida: {name}")),
     };
     let r = call(port, method, params, spawn)?;
@@ -233,7 +237,7 @@ mod tests {
     fn tools_list_has_all_tools() {
         let t = tools();
         let names: Vec<&str> = t["tools"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot", "analyze_audio", "separate_stems", "get_settings", "set_settings"] {
+        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot", "analyze_audio", "separate_stems", "list_plugins", "plugin_info", "get_settings", "set_settings"] {
             assert!(names.contains(&n), "{n}");
         }
         for x in t["tools"].as_array().unwrap() {

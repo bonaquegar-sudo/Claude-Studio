@@ -6,6 +6,7 @@ mod dsp;
 mod export;
 mod folder;
 mod mcp;
+mod plugins;
 mod project;
 mod render;
 mod server;

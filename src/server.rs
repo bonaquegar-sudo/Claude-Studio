@@ -31,6 +31,8 @@ pub enum Request {
     New,
     Screenshot { path: Option<PathBuf> },
     AnalyzeAudio { path: PathBuf },
+    ListPlugins,
+    PluginInfo { channel: Option<u32>, track: Option<usize>, index: Option<usize> },
     SeparateStems { path: PathBuf },
     GetSettings,
     SetSettings { settings: Value },
@@ -52,6 +54,8 @@ impl Request {
             Request::New => "new",
             Request::Screenshot { .. } => "screenshot",
             Request::AnalyzeAudio { .. } => "analyze_audio",
+            Request::ListPlugins => "list_plugins",
+            Request::PluginInfo { .. } => "plugin_info",
             Request::SeparateStems { .. } => "separate_stems",
             Request::GetSettings => "get_settings",
             Request::SetSettings { .. } => "set_settings",
@@ -113,9 +117,24 @@ fn connection(stream: TcpStream, tx: mpsc::Sender<Pending>, ctx: Option<egui::Co
     }
 }
 
+/// Plugin state blobs are opaque and can be huge: Claude sees only that one exists.
+fn hide_plugin_state(v: &mut Value) {
+    match v {
+        Value::Object(o) => {
+            if o.get("type").and_then(Value::as_str) == Some("plugin") {
+                o.remove("state");
+            }
+            o.values_mut().for_each(hide_plugin_state);
+        }
+        Value::Array(a) => a.iter_mut().for_each(hide_plugin_state),
+        _ => {}
+    }
+}
+
 fn section(app: &App, s: Option<&str>) -> Result<Value, String> {
     let p = app.project();
-    let full = serde_json::to_value(p).unwrap();
+    let mut full = serde_json::to_value(p).unwrap();
+    hide_plugin_state(&mut full);
     let body = match s {
         None | Some("all") => full,
         Some("channels") => json!({ "channels": full["channels"] }),
@@ -187,6 +206,25 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
             app.export_bg(path, fmt, mode, Some(reply.clone()));
             return None;
         }
+        Request::ListPlugins => {
+            app.refresh_plugins();
+            Ok(json!({ "plugins": app.plugin_files }))
+        }
+        Request::PluginInfo { channel, track, index } => {
+            let p = app.project();
+            let id = match (channel, track, index) {
+                (Some(c), _, _) => Some(c),
+                (None, Some(t), Some(i)) => match p.mixer.get(t).and_then(|m| m.effects.get(i)) {
+                    Some(crate::project::Effect::Plugin { id, .. }) => Some(*id),
+                    _ => None,
+                },
+                _ => None,
+            };
+            match id.and_then(|id| app.plugins.get(id)) {
+                Some(pl) => Ok(crate::plugins::describe(&pl.lock().unwrap_or_else(|e| e.into_inner()))),
+                None => Err("no hay un plugin cargado ahí (indica channel, o track e index de un efecto plugin)".into()),
+            }
+        }
         Request::AnalyzeAudio { path } => {
             let reply = reply.clone();
             std::thread::spawn(move || {
@@ -199,7 +237,7 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
             return None;
         }
         Request::AnalyzeMix { mode } => {
-            let (p, s, mode, reply) = (app.project().clone(), app.samples.clone(), mode.unwrap_or_else(|| app.render_mode()), reply.clone());
+            let (p, s, mode, reply) = (app.plugins.capture(app.project()), app.samples.clone(), mode.unwrap_or_else(|| app.render_mode()), reply.clone());
             std::thread::spawn(move || {
                 let _ = reply.send(Ok(json!({ "mode": mode, "tracks": analyze_mix(&p, s, mode) })));
             });

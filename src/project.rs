@@ -1,5 +1,15 @@
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::path::PathBuf;
+
+/// Plugin parameter maps arrive as JSON objects ("12": 0.5); inside tagged enums serde hands the
+/// keys over as strings, so parse them here.
+pub fn param_keys<'de, D: serde::Deserializer<'de>>(d: D) -> Result<BTreeMap<u32, f64>, D::Error> {
+    BTreeMap::<String, f64>::deserialize(d)?
+        .into_iter()
+        .map(|(k, v)| k.parse().map(|k| (k, v)).map_err(|_| serde::de::Error::custom(format!("id de parámetro inválido: {k}"))))
+        .collect()
+}
 
 pub const PPQ: u32 = 96;
 pub const STEP: u32 = 24;
@@ -36,6 +46,14 @@ pub enum Instrument {
     Synth(SynthParams),
     Drum { kind: DrumKind, tune: f32, decay: f32 },
     Sampler { path: PathBuf, root_key: u8 },
+    /// External VST3 instrument. `params`: id → normalized 0..1; `state`: the plugin's own preset blob (base64).
+    Plugin {
+        path: PathBuf,
+        #[serde(default, deserialize_with = "param_keys")]
+        params: BTreeMap<u32, f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+    },
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -150,6 +168,16 @@ pub enum Effect {
     Delay { time_beats: f32, feedback: f32, mix: f32 },
     Distortion { drive: f32, mix: f32 },
     Filter { mode: FilterMode, cutoff: f32, resonance: f32 },
+    /// External VST3 effect. `id` names the running instance (0 = assign one).
+    Plugin {
+        #[serde(default)]
+        id: u32,
+        path: PathBuf,
+        #[serde(default, deserialize_with = "param_keys")]
+        params: BTreeMap<u32, f64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        state: Option<String>,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
