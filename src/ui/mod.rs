@@ -74,6 +74,8 @@ pub struct App {
     plugin_windows: Vec<vst3_host::PluginWindow>,
     /// Plugin instances lent to export/analysis threads; dropped here, on the UI thread, once they are done.
     offline_plugins: Vec<(crate::plugins::PluginPool, crate::plugins::Instances)>,
+    /// Offer to install this exe (it was run from a download, not from the installed copy).
+    install_offer: bool,
     failed_samples: std::collections::HashSet<PathBuf>,
 }
 
@@ -114,6 +116,7 @@ impl App {
             plugin_files: vec![],
             plugin_windows: vec![],
             offline_plugins: vec![],
+            install_offer: crate::install::should_offer(),
             failed_samples: Default::default(),
             settings,
         };
@@ -458,6 +461,25 @@ impl App {
         });
     }
 
+    fn install_window(&mut self, ctx: &egui::Context) {
+        egui::Window::new("Instalar Claude Studio").collapsible(false).resizable(false).anchor(egui::Align2::CENTER_CENTER, [0.0, 0.0]).show(ctx, |ui| {
+            ui.label("Instala la app en tu usuario para abrirla desde cualquier terminal con  estudio  y conectarla con Claude Code.");
+            ui.label(format!("Se copia a {} y se añade a tu PATH. No necesita permisos de administrador.", crate::install::dir().display()));
+            ui.horizontal(|ui| {
+                if ui.button("Instalar").clicked() {
+                    match crate::install::install() {
+                        Ok(_) => self.notify("Instalado. Abre una terminal nueva y escribe:  estudio nuevo mi-beat"),
+                        Err(e) => self.notify(e),
+                    }
+                    self.install_offer = false;
+                }
+                if ui.button("Ahora no").clicked() {
+                    self.install_offer = false;
+                }
+            });
+        });
+    }
+
     /// Fresh plugin instances for an offline render of `p`. Created here because plugins must be
     /// created and destroyed on the UI thread (JUCE plugins crash otherwise); the worker only processes.
     pub fn offline_plugins(&mut self, p: &Project) -> crate::plugins::Instances {
@@ -641,6 +663,9 @@ impl eframe::App for App {
         if self.windows.mixer {
             mixer::show(self, ctx);
         }
+        if self.install_offer {
+            self.install_window(ctx);
+        }
         if self.windows.automation {
             automation::show(self, ctx);
         }
@@ -701,7 +726,7 @@ fn save_png(path: &Path, img: &egui::ColorImage) -> Result<(), String> {
 
 pub fn run(open: Option<PathBuf>) -> eframe::Result {
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 850.0]).with_min_inner_size([900.0, 560.0]).with_title("Estudio"),
+        viewport: egui::ViewportBuilder::default().with_inner_size([1400.0, 850.0]).with_min_inner_size([900.0, 560.0]).with_title("Estudio").with_icon(eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icon64.png")).unwrap_or_default()),
         ..Default::default()
     };
     eframe::run_native("Estudio", options, Box::new(move |cc| Ok(Box::new(App::new(cc, open)))))

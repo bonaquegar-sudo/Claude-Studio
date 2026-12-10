@@ -99,7 +99,7 @@ Abre Claude Code en esa carpeta y pídele lo que quieras. Cada canción vive ais
 ### Opción A: descargar (sin compilar)
 
 1. Descarga **[estudio-windows-x64.zip](https://github.com/bonaquegar-sudo/Claude-Studio/releases/latest/download/estudio-windows-x64.zip)** y descomprímelo.
-2. Clic derecho en `instalar.ps1` → **Ejecutar con PowerShell**. Copia la app a `%LOCALAPPDATA%\Programs\Estudio` y la añade a tu PATH.
+2. Abre `estudio.exe`. La primera vez te ofrece **Instalar**: se copia a `%LOCALAPPDATA%\Programs\Estudio` y se añade a tu PATH, sin permisos de administrador ni scripts. (Desde una terminal también vale: `.\estudio.exe instalar`.)
 3. Abre una terminal nueva y crea tu primera canción:
 
    ```powershell
@@ -111,6 +111,17 @@ Abre Claude Code en esa carpeta y pídele lo que quieras. Cada canción vive ais
    La primera vez, Claude Code te pedirá aprobar el servidor `estudio` del proyecto.
 
 > Para exportar a **MP3 y MP4** necesitas [ffmpeg](https://ffmpeg.org/download.html) en el PATH (o su ruta en Ajustes). WAV funciona sin nada más.
+
+<details>
+<summary><b>¿Windows o el navegador avisan al descargar o abrir?</b></summary>
+
+La app aún no está firmada con un certificado de editor, y Windows desconfía de cualquier programa nuevo sin firma aunque no tenga nada malo (Windows Defender no detecta nada en él).
+
+- **Edge / Chrome** dice que el archivo "no se descarga habitualmente": abre las descargas, pulsa **⋯** junto al archivo → **Conservar**.
+- **SmartScreen** ("Windows protegió tu PC"): pulsa **Más información** → **Ejecutar de todos modos**.
+- **En un ordenador del cole o del trabajo** puede que el administrador no deje descargar o ejecutar programas sin firmar. Eso es una norma del centro: pide al equipo de informática que lo permita, o úsala en tu propio ordenador.
+
+</details>
 
 ### Opción B: compilar
 
