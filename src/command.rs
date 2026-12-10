@@ -46,6 +46,28 @@ pub enum Command {
         #[serde(deserialize_with = "param_keys")]
         params: std::collections::BTreeMap<u32, f64>,
     },
+    /// Replaces the lane for `target` (empty `points` removes it).
+    SetAutomation { target: AutoTarget, points: Vec<AutoPoint> },
+}
+
+/// Checks the target exists and every value is in range for it.
+fn check_automation(p: &Project, target: &AutoTarget, points: &[AutoPoint]) -> Result<(), String> {
+    for pt in points {
+        end_ok(pt.tick, 0)?;
+        match target {
+            AutoTarget::TrackVolume { track } => { mixer_ok(p, *track)?; range("volume", pt.value, 0.0, 2.0)?; }
+            AutoTarget::TrackPan { track } => { mixer_ok(p, *track)?; range("pan", pt.value, -1.0, 1.0)?; }
+            AutoTarget::ChannelVolume { channel } => { channel_idx(p, *channel)?; range("volume", pt.value, 0.0, 2.0)?; }
+            AutoTarget::ChannelPan { channel } => { channel_idx(p, *channel)?; range("pan", pt.value, -1.0, 1.0)?; }
+            AutoTarget::Effect { track, index, param } => {
+                let t = mixer_ok(p, *track)?;
+                let mut e = p.mixer[t].effects.get(*index).cloned().ok_or(format!("efecto {index} no existe"))?;
+                *param_mut(&mut e, param).ok_or(format!("el efecto no tiene un parámetro numérico '{param}'"))? = pt.value;
+                check_effect(&e)?;
+            }
+        }
+    }
+    Ok(())
 }
 
 pub const STEP_VELOCITY: f32 = 0.8;
@@ -210,6 +232,7 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
         Command::RemoveChannel { id } => {
             let i = channel_idx(p, id)?;
             p.channels.remove(i);
+            p.automation.retain(|a| !matches!(a.target, AutoTarget::ChannelVolume { channel } | AutoTarget::ChannelPan { channel } if channel == id));
             for pt in &mut p.patterns {
                 pt.notes.retain(|n| n.channel != id);
             }
@@ -375,6 +398,23 @@ pub fn apply(p: &mut Project, c: Command) -> Result<Option<u32>, String> {
                 return Err(format!("efecto {index} no existe"));
             }
             m.effects.remove(index);
+            // Lanes follow their effect: drop this one's, shift the ones after it.
+            p.automation.retain(|a| !matches!(a.target, AutoTarget::Effect { track: tr, index: i, .. } if tr == t && i == index));
+            for a in &mut p.automation {
+                if let AutoTarget::Effect { track: tr, index: i, .. } = &mut a.target {
+                    if *tr == t && *i > index {
+                        *i -= 1;
+                    }
+                }
+            }
+        }
+        Command::SetAutomation { target, mut points } => {
+            check_automation(p, &target, &points)?;
+            points.sort_by_key(|pt| pt.tick);
+            p.automation.retain(|a| a.target != target);
+            if !points.is_empty() {
+                p.automation.push(Automation { target, points });
+            }
         }
     }
     Ok(None)
@@ -702,5 +742,30 @@ mod tests {
         )
         .unwrap();
         assert!(matches!(c, Command::AddClip { len: None, .. }));
+    }
+
+    #[test]
+    fn automation_is_validated_sorted_and_removable() {
+        let mut p = Project::new_default();
+        let pts = |v: &[(u32, f32)]| v.iter().map(|&(tick, value)| AutoPoint { tick, value }).collect::<Vec<_>>();
+        let vol = AutoTarget::TrackVolume { track: 1 };
+        apply(&mut p, Command::SetAutomation { target: vol.clone(), points: pts(&[(384, 1.0), (0, 0.0)]) }).unwrap();
+        assert_eq!(p.automation[0].points, pts(&[(0, 0.0), (384, 1.0)]));
+        // Same target replaces; empty removes.
+        apply(&mut p, Command::SetAutomation { target: vol.clone(), points: pts(&[(0, 0.5)]) }).unwrap();
+        assert_eq!(p.automation.len(), 1);
+        apply(&mut p, Command::SetAutomation { target: vol, points: vec![] }).unwrap();
+        assert!(p.automation.is_empty());
+        // Out of range, missing target, unknown parameter.
+        assert!(apply(&mut p, Command::SetAutomation { target: AutoTarget::TrackPan { track: 1 }, points: pts(&[(0, 3.0)]) }).is_err());
+        assert!(apply(&mut p, Command::SetAutomation { target: AutoTarget::TrackVolume { track: 99 }, points: pts(&[(0, 0.5)]) }).is_err());
+        apply(&mut p, Command::AddEffect { track: 1, effect: Effect::Filter { mode: FilterMode::LowPass, cutoff: 1000.0, resonance: 0.1 } }).unwrap();
+        let fx = |param: &str| AutoTarget::Effect { track: 1, index: 0, param: param.into() };
+        assert!(apply(&mut p, Command::SetAutomation { target: fx("nope"), points: pts(&[(0, 0.5)]) }).is_err());
+        assert!(apply(&mut p, Command::SetAutomation { target: fx("cutoff"), points: pts(&[(0, 5.0)]) }).is_err());
+        apply(&mut p, Command::SetAutomation { target: fx("cutoff"), points: pts(&[(0, 200.0), (96, 8000.0)]) }).unwrap();
+        // Removing the effect drops its lane.
+        apply(&mut p, Command::RemoveEffect { track: 1, index: 0 }).unwrap();
+        assert!(p.automation.is_empty());
     }
 }

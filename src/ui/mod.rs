@@ -1,3 +1,4 @@
+mod automation;
 mod browser;
 mod channel_rack;
 mod mixer;
@@ -29,6 +30,9 @@ pub struct Windows {
     pub piano_roll: Option<u32>,
     pub mixer: bool,
     pub settings: bool,
+    pub automation: bool,
+    /// Lane shown in the automation editor.
+    pub auto_lane: usize,
     /// Channel whose instrument panel is open.
     pub instrument: Option<u32>,
 }
@@ -636,6 +640,9 @@ impl eframe::App for App {
         }
         if self.windows.mixer {
             mixer::show(self, ctx);
+        }
+        if self.windows.automation {
+            automation::show(self, ctx);
         }
         if self.windows.settings {
             settings_window::show(self, ctx);

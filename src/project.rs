@@ -26,6 +26,8 @@ pub struct Project {
     /// index 0 = master
     pub mixer: Vec<MixerTrack>,
     pub next_id: u32,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub automation: Vec<Automation>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
@@ -225,6 +227,7 @@ impl Project {
                 .chain((1..=8).map(|i| MixerTrack::new(&format!("Inserción {i}"))))
                 .collect(),
             next_id: 1,
+            automation: vec![],
         }
     }
 
@@ -324,4 +327,90 @@ pub fn presets() -> Vec<(&'static str, Instrument)> {
         ("Pad Oscuro", synth(SynthParams { osc1: Wave::Triangle, osc2: Wave::Saw, osc2_detune: -12.0, osc_mix: 0.4, attack: 1.2, decay: 1.0, sustain: 0.9, release: 2.5, cutoff: 900.0, resonance: 0.2, ..d.clone() })),
         ("Ruido FX", synth(SynthParams { osc1: Wave::Noise, osc2: Wave::Noise, osc_mix: 0.0, attack: 0.8, decay: 0.5, sustain: 0.6, release: 1.5, cutoff: 6000.0, resonance: 0.5, ..d })),
     ]
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct AutoPoint {
+    pub tick: u32,
+    pub value: f32,
+}
+
+/// What an automation lane moves.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum AutoTarget {
+    TrackVolume { track: usize },
+    TrackPan { track: usize },
+    ChannelVolume { channel: u32 },
+    ChannelPan { channel: u32 },
+    /// A built-in effect's numeric field by name (e.g. "cutoff", "mix").
+    Effect { track: usize, index: usize, param: String },
+}
+
+/// Points sorted by tick; linear in between, held before the first and after the last.
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq)]
+pub struct Automation {
+    pub target: AutoTarget,
+    pub points: Vec<AutoPoint>,
+}
+
+impl Automation {
+    pub fn value_at(&self, tick: f64) -> f32 {
+        let pts = &self.points;
+        let i = pts.partition_point(|p| (p.tick as f64) <= tick);
+        match (i.checked_sub(1).map(|j| &pts[j]), pts.get(i)) {
+            (Some(a), Some(b)) => a.value + (b.value - a.value) * ((tick - a.tick as f64) / (b.tick - a.tick) as f64) as f32,
+            (Some(a), None) => a.value,
+            (None, Some(b)) => b.value,
+            (None, None) => 0.0,
+        }
+    }
+}
+
+/// The named numeric field of a built-in effect.
+pub fn param_mut<'a>(e: &'a mut Effect, name: &str) -> Option<&'a mut f32> {
+    Some(match (e, name) {
+        (Effect::Eq { low_db: v, .. }, "low_db")
+        | (Effect::Eq { mid_db: v, .. }, "mid_db")
+        | (Effect::Eq { high_db: v, .. }, "high_db")
+        | (Effect::Compressor { threshold_db: v, .. }, "threshold_db")
+        | (Effect::Compressor { ratio: v, .. }, "ratio")
+        | (Effect::Compressor { attack_ms: v, .. }, "attack_ms")
+        | (Effect::Compressor { release_ms: v, .. }, "release_ms")
+        | (Effect::Reverb { size: v, .. }, "size")
+        | (Effect::Reverb { mix: v, .. }, "mix")
+        | (Effect::Delay { time_beats: v, .. }, "time_beats")
+        | (Effect::Delay { feedback: v, .. }, "feedback")
+        | (Effect::Delay { mix: v, .. }, "mix")
+        | (Effect::Distortion { drive: v, .. }, "drive")
+        | (Effect::Distortion { mix: v, .. }, "mix")
+        | (Effect::Filter { cutoff: v, .. }, "cutoff")
+        | (Effect::Filter { resonance: v, .. }, "resonance")
+        | (Effect::Chorus { rate: v, .. }, "rate")
+        | (Effect::Chorus { depth: v, .. }, "depth")
+        | (Effect::Chorus { mix: v, .. }, "mix")
+        | (Effect::Limiter { ceiling_db: v, .. }, "ceiling_db")
+        | (Effect::Limiter { release_ms: v, .. }, "release_ms")
+        | (Effect::Bitcrusher { bits: v, .. }, "bits")
+        | (Effect::Bitcrusher { downsample: v, .. }, "downsample")
+        | (Effect::Bitcrusher { mix: v, .. }, "mix") => v,
+        _ => return None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn automation_interpolates_and_holds() {
+        let a = Automation { target: AutoTarget::TrackVolume { track: 1 }, points: vec![AutoPoint { tick: 96, value: 0.0 }, AutoPoint { tick: 192, value: 1.0 }] };
+        assert_eq!(a.value_at(0.0), 0.0);
+        assert!((a.value_at(144.0) - 0.5).abs() < 1e-6);
+        assert_eq!(a.value_at(1000.0), 1.0);
+        let mut e = Effect::Filter { mode: FilterMode::LowPass, cutoff: 100.0, resonance: 0.0 };
+        *param_mut(&mut e, "cutoff").unwrap() = 500.0;
+        assert_eq!(e, Effect::Filter { mode: FilterMode::LowPass, cutoff: 500.0, resonance: 0.0 });
+        assert!(param_mut(&mut e, "mode").is_none());
+    }
 }

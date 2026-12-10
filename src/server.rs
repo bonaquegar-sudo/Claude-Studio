@@ -157,7 +157,8 @@ fn section(app: &App, s: Option<&str>) -> Result<Value, String> {
         Some("patterns") => json!({ "patterns": full["patterns"] }),
         Some("playlist") => json!({ "tracks": full["tracks"], "clips": full["clips"] }),
         Some("mixer") => json!({ "mixer": full["mixer"] }),
-        Some(x) => return Err(format!("sección desconocida '{x}' (channels, patterns, playlist, mixer)")),
+        Some("automation") => json!({ "automation": full.get("automation").cloned().unwrap_or(json!([])) }),
+        Some(x) => return Err(format!("sección desconocida '{x}' (channels, patterns, playlist, mixer, automation)")),
     };
     Ok(json!({
         "project": body,

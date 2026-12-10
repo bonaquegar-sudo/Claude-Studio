@@ -51,7 +51,8 @@ pub fn setup() -> Result<(), String> {
     } else {
         pip(&["torch==2.7.1", "torchaudio==2.7.1"])?;
     }
-    pip(&["demucs", "soundfile"])
+    // Keep the pins here too: demucs alone would replace the CUDA build with the newest CPU one.
+    pip(&["demucs", "soundfile", "torch==2.7.1", "torchaudio==2.7.1"])
 }
 
 /// Splits `song` into drums, bass, other and vocals WAVs under `samples/stems/`.

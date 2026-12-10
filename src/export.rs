@@ -240,4 +240,31 @@ mod plugin_tests {
         assert!(x.iter().all(|v| v.is_finite()));
         assert!(x.iter().fold(0f32, |m, v| m.max(v.abs())) > 0.01, "silencio tras el efecto");
     }
+
+    #[test]
+    fn track_volume_automation_fades_in() {
+        let mut p = Project::new_default();
+        let (pat, synth) = (p.patterns[0].id, p.channels[4].id);
+        p.patterns[0].notes = vec![Note { channel: synth, key: 60, start: 0, len: 16 * STEP, velocity: 1.0 }];
+        let len = p.patterns[0].length_steps * STEP;
+        p.automation.push(Automation { target: AutoTarget::TrackVolume { track: 5 }, points: vec![AutoPoint { tick: 0, value: 0.0 }, AutoPoint { tick: len, value: 1.0 }] });
+        let x = render_offline(&p, Arc::default(), Default::default(), PlayMode::Pattern { id: pat }, EXPORT_SR);
+        let q = x.len() / 2 / 4 * 2;
+        let rms = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+        assert!(rms(&x[..q / 2]) * 4.0 < rms(&x[q * 3 / 2..q * 2]), "{} vs {}", rms(&x[..q / 2]), rms(&x[q * 3 / 2..q * 2]));
+    }
+    #[test]
+    fn filter_cutoff_automation_opens_the_sound() {
+        let mut p = Project::new_default();
+        let (pat, synth) = (p.patterns[0].id, p.channels[4].id);
+        p.patterns[0].notes = vec![Note { channel: synth, key: 72, start: 0, len: 16 * STEP, velocity: 1.0 }];
+        let len = p.patterns[0].length_steps * STEP;
+        crate::command::apply(&mut p, crate::command::Command::AddEffect { track: 5, effect: Effect::Filter { mode: FilterMode::LowPass, cutoff: 20000.0, resonance: 0.0 } }).unwrap();
+        let pts = vec![AutoPoint { tick: 0, value: 40.0 }, AutoPoint { tick: len / 2, value: 40.0 }, AutoPoint { tick: len / 2 + 1, value: 18000.0 }];
+        crate::command::apply(&mut p, crate::command::Command::SetAutomation { target: AutoTarget::Effect { track: 5, index: 0, param: "cutoff".into() }, points: pts }).unwrap();
+        let x = render_offline(&p, Arc::default(), Default::default(), PlayMode::Pattern { id: pat }, EXPORT_SR);
+        let q = x.len() / 2 / 4 * 2;
+        let rms = |s: &[f32]| (s.iter().map(|v| v * v).sum::<f32>() / s.len() as f32).sqrt();
+        assert!(rms(&x[q / 4..q]) * 4.0 < rms(&x[q * 3 / 2..q * 2]), "{} vs {}", rms(&x[q / 4..q]), rms(&x[q * 3 / 2..q * 2]));
+    }
 }

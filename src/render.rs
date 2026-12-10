@@ -39,6 +39,8 @@ struct Active {
 struct ChanMix {
     id: u32,
     mixer: usize,
+    vol: f32,
+    pan: f32,
     gl: f32,
     gr: f32,
     mute: bool,
@@ -68,6 +70,10 @@ pub struct Renderer {
     /// MIDI for plugin instruments in this slice: (channel, event, frame).
     midi: Vec<(u32, vst3_host::midi::MidiEvent, i32)>,
     pio: vst3_host::AudioBuffers,
+    /// Mixer track (volume, pan) after automation.
+    tvp: Vec<(f32, f32)>,
+    /// Last value applied per automation lane (NaN = re-apply).
+    auto_last: Vec<f32>,
 }
 
 fn pan_gains(vol: f32, pan: f32) -> (f32, f32) {
@@ -92,6 +98,8 @@ impl Renderer {
             plugins: Default::default(),
             midi: Vec::with_capacity(256),
             pio: vst3_host::AudioBuffers::new(2, 2, SUB, sr as f64),
+            tvp: vec![],
+            auto_last: vec![],
         };
         let p = r.p.clone();
         r.set_project(p, r.samples.clone());
@@ -106,7 +114,7 @@ impl Renderer {
             .iter()
             .map(|c| {
                 let (gl, gr) = pan_gains(c.volume, c.pan);
-                ChanMix { id: c.id, mixer: c.mixer_track.min(p.mixer.len() - 1), gl, gr, mute: c.mute }
+                ChanMix { id: c.id, mixer: c.mixer_track.min(p.mixer.len() - 1), vol: c.volume, pan: c.pan, gl, gr, mute: c.mute }
             })
             .collect();
         self.voices.retain(|v| v.channel.is_none_or(|id| p.channel(id).is_some()));
@@ -126,6 +134,8 @@ impl Renderer {
                 }
             }
         }
+        self.tvp = p.mixer.iter().map(|m| (m.volume, m.pan)).collect();
+        self.auto_last = vec![f32::NAN; p.automation.len()];
         self.bus.resize(p.mixer.len(), [[0.0; SUB]; 2]);
         self.acc.resize(p.mixer.len(), Acc::default());
         self.p = p;
@@ -276,6 +286,38 @@ impl Renderer {
     }
 
     /// Fills interleaved stereo `out`. When stopped, only tails sound.
+    /// Applies every automation lane at the current tick (only lanes whose value moved).
+    fn automate(&mut self) {
+        let p = self.p.clone();
+        for (k, a) in p.automation.iter().enumerate() {
+            let v = a.value_at(self.tick);
+            if self.auto_last[k] == v {
+                continue;
+            }
+            self.auto_last[k] = v;
+            let chan = |id: u32, chans: &mut Vec<ChanMix>, f: &dyn Fn(&mut ChanMix)| {
+                if let Some(c) = chans.iter_mut().find(|c| c.id == id) {
+                    f(c);
+                    (c.gl, c.gr) = pan_gains(c.vol, c.pan);
+                }
+            };
+            match &a.target {
+                AutoTarget::TrackVolume { track } => if let Some(t) = self.tvp.get_mut(*track) { t.0 = v },
+                AutoTarget::TrackPan { track } => if let Some(t) = self.tvp.get_mut(*track) { t.1 = v },
+                AutoTarget::ChannelVolume { channel } => chan(*channel, &mut self.chans, &|c| c.vol = v),
+                AutoTarget::ChannelPan { channel } => chan(*channel, &mut self.chans, &|c| c.pan = v),
+                AutoTarget::Effect { track, index, param } => {
+                    let (Some(e), Some(u)) = (p.mixer.get(*track).and_then(|m| m.effects.get(*index)), self.fx.get_mut(*track).and_then(|f| f.get_mut(*index))) else { continue };
+                    let mut e = e.clone();
+                    if let Some(x) = param_mut(&mut e, param) {
+                        *x = v;
+                        u.update(&e, p.tempo);
+                    }
+                }
+            }
+        }
+    }
+
     pub fn process(&mut self, out: &mut [f32]) {
         for chunk in out.chunks_mut(SUB * 2) {
             self.process_sub(chunk);
@@ -300,6 +342,7 @@ impl Renderer {
                 self.tick = t1;
             }
         }
+        self.automate();
         for b in &mut self.bus {
             b[0][..n].fill(0.0);
             b[1][..n].fill(0.0);
@@ -374,7 +417,7 @@ impl Renderer {
         for t in (0..p.mixer.len()).rev() {
             let m = &p.mixer[t];
             let silent = t > 0 && (m.mute || (any_solo && !m.solo));
-            let (gl, gr) = pan_gains(m.volume, m.pan);
+            let (gl, gr) = pan_gains(self.tvp[t].0, self.tvp[t].1);
             let mut bus = self.bus[t];
             for fx in &mut self.fx[t] {
                 match fx.plugin_id().and_then(|id| self.plugins.get(&id)) {

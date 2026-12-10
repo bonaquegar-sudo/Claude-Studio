@@ -25,7 +25,8 @@ Unidades: tiempo en ticks (PPQ 96; 1 paso 1/16 = 24 ticks; 1 compás 4/4 = 384).
 - move_clip {id, track, start} · remove_clip {id} · set_track {track, name?, mute?}
 - set_mixer {track (0 = master, 1..8), name?, volume?, pan?, mute?, solo?}
 - add_effect {track, effect} · set_effect {track, index, effect} · remove_effect {track, index}. effect: {"type":"eq",low_db,mid_db,high_db (±24)} | {"type":"compressor",threshold_db,ratio,attack_ms,release_ms} | {"type":"reverb",size,mix} | {"type":"delay",time_beats,feedback,mix} | {"type":"distortion",drive,mix} | {"type":"filter","mode":"low_pass|high_pass|band_pass",cutoff,resonance} | {"type":"chorus",rate (Hz 0.05-10),depth,mix} | {"type":"limiter",ceiling_db (-24..0),release_ms} | {"type":"bitcrusher",bits (1-16),downsample (1-64),mix} | {"type":"plugin","path":"C:/.../Efecto.vst3"} (efecto VST3 externo).
-- set_plugin_params {channel} o {track, index}, params: {"<id>": valor 0..1, …} → cambia parámetros de un plugin (ids y nombres con plugin_info). Lo que el usuario toque en la ventana del plugin se guarda con el proyecto."#;
+- set_plugin_params {channel} o {track, index}, params: {"<id>": valor 0..1, …} → cambia parámetros de un plugin (ids y nombres con plugin_info). Lo que el usuario toque en la ventana del plugin se guarda con el proyecto.
+- set_automation {target, points:[{tick,value},…]} → carril de automatización (reemplaza el del mismo target; points vacío lo borra). Lineal entre puntos, se mantiene antes del primero y tras el último. target: {"type":"track_volume",track} (0..2) | {"type":"track_pan",track} (-1..1) | {"type":"channel_volume",channel} | {"type":"channel_pan",channel} | {"type":"effect",track,index,param} (param = campo numérico del efecto, p. ej. "cutoff", "mix", "drive"; mismo rango que el efecto). Ej.: barrido de filtro del compás 1 al 5: target effect cutoff, points [{tick:0,value:200},{tick:1536,value:12000}]. Verlas: get_project {section:"automation"}."#;
 
 fn tool(name: &str, desc: &str, props: Value, required: &[&str]) -> Value {
     json!({ "name": name, "description": desc, "inputSchema": { "type": "object", "properties": props, "required": required } })
@@ -34,7 +35,7 @@ fn tool(name: &str, desc: &str, props: Value, required: &[&str]) -> Value {
 pub fn tools() -> Value {
     let mode = json!({ "type": "object", "description": "{\"mode\":\"song\"} o {\"mode\":\"pattern\",\"id\":N}. Por defecto: la canción si hay clips, si no el patrón actual." });
     json!({ "tools": [
-        tool("get_project", "Estado del proyecto (canales, patrones con notas, playlist, mezclador) y de la interfaz (patrón actual, modo, reproducción).", json!({ "section": { "type": "string", "enum": ["all", "channels", "patterns", "playlist", "mixer"] } }), &[]),
+        tool("get_project", "Estado del proyecto (canales, patrones con notas, playlist, mezclador) y de la interfaz (patrón actual, modo, reproducción).", json!({ "section": { "type": "string", "enum": ["all", "channels", "patterns", "playlist", "mixer", "automation"] } }), &[]),
         tool("apply", APPLY_DOC, json!({ "commands": { "type": "array", "items": { "type": "object" } } }), &["commands"]),
         tool("undo", "Deshace el último lote.", json!({}), &[]),
         tool("redo", "Rehace.", json!({}), &[]),

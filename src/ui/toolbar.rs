@@ -44,6 +44,7 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
             ui.menu_button("Ver", |ui| {
                 ui.checkbox(&mut app.windows.channel_rack, "Channel rack   F6");
                 ui.checkbox(&mut app.windows.mixer, "Mezclador   F9");
+                ui.checkbox(&mut app.windows.automation, "Automatización");
                 if ui.button("Piano roll   F7").clicked() {
                     app.windows.piano_roll = app.project().channels.first().map(|c| c.id);
                 }
