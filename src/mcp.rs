@@ -52,7 +52,7 @@ pub fn tools() -> Value {
         tool("plugin_info", "Nombre y parámetros de un plugin cargado (id, nombre, valor 0..1, texto que muestra el plugin). Instrumento: {channel}. Efecto: {track, index}.", json!({ "channel": { "type": "integer" }, "track": { "type": "integer" }, "index": { "type": "integer" } }), &[]),
         tool("open_plugin_window", "Abre la ventana propia de un plugin para que el usuario la vea y toque. Instrumento: {channel}. Efecto: {track, index}.", json!({ "channel": { "type": "integer" }, "track": { "type": "integer" }, "index": { "type": "integer" } }), &[]),
         tool("get_settings", "Ajustes de la app (tema, audio, carpetas de samples, ffmpeg, autoguardado…) y dispositivos de audio disponibles.", json!({}), &[]),
-        tool("set_settings", "Cambia ajustes: pasa solo los campos a cambiar, con los nombres de get_settings (p. ej. {\"ffmpeg_path\":\"C:/ffmpeg/bin/ffmpeg.exe\"} o {\"sample_dirs\":[\"C:/samples\"]}).", json!({}), &[]),
+        tool("set_settings", "Cambia ajustes: pasa solo los campos a cambiar, con los nombres de get_settings (p. ej. {\"ffmpeg_path\":\"C:/ffmpeg/bin/ffmpeg.exe\"} o {\"sample_dirs\":[\"C:/samples\"]}). {\"theme\":\"Grafito|Medianoche|Atardecer|Neón|Bosque|Carbón\"} cambia los colores de la interfaz.", json!({}), &[]),
     ] })
 }
 

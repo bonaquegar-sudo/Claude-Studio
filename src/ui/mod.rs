@@ -4,7 +4,7 @@ mod mixer;
 mod piano_roll;
 mod playlist;
 mod settings_window;
-mod theme;
+pub mod theme;
 mod toolbar;
 pub mod widgets;
 

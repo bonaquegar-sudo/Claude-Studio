@@ -9,6 +9,17 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
         let s = &mut app.settings;
         ui.heading("Apariencia");
         egui::Grid::new("look").num_columns(2).show(ui, |ui| {
+            ui.label("Tema");
+            ui.horizontal_wrapped(|ui| {
+                for (name, acc, bg) in super::theme::THEMES {
+                    let on = s.accent == acc && s.background == bg;
+                    let b = egui::Button::new(RichText::new(name).color(super::theme::rgb(acc))).fill(super::theme::rgb(bg)).selected(on);
+                    if ui.add(b).clicked() {
+                        (s.accent, s.background) = (acc, bg);
+                    }
+                }
+            });
+            ui.end_row();
             ui.label("Color de acento");
             ui.color_edit_button_srgb(&mut s.accent);
             ui.end_row();

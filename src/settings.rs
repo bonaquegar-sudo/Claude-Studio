@@ -63,6 +63,14 @@ impl Settings {
         let mut v = serde_json::to_value(self).unwrap();
         let obj = patch.as_object().ok_or("los ajustes deben ser un objeto")?;
         for (k, val) in obj {
+            if k == "theme" {
+                let name = val.as_str().unwrap_or_default();
+                let (_, acc, bg) = crate::ui::theme::THEMES.iter().find(|t| t.0.eq_ignore_ascii_case(name)).ok_or_else(|| {
+                    format!("tema '{name}' no existe; hay: {}", crate::ui::theme::THEMES.map(|t| t.0).join(", "))
+                })?;
+                (v["accent"], v["background"]) = (serde_json::json!(acc), serde_json::json!(bg));
+                continue;
+            }
             if v.get(k).is_none() {
                 return Err(format!("ajuste desconocido '{k}'"));
             }
@@ -116,5 +124,13 @@ mod tests {
         let path2 = std::env::temp_dir().join("estudio-settings-rt.json");
         s.save_to(&path2).unwrap();
         assert_eq!(Settings::load_from(&path2).port, 50000);
+    }
+
+    #[test]
+    fn theme_by_name_sets_both_colours() {
+        let s = Settings::default().patched(&serde_json::json!({ "theme": "neón" })).unwrap();
+        let (_, acc, bg) = crate::ui::theme::THEMES[3];
+        assert_eq!((s.accent, s.background), (acc, bg));
+        assert!(Settings::default().patched(&serde_json::json!({ "theme": "nada" })).unwrap_err().contains("Medianoche"));
     }
 }
