@@ -68,6 +68,8 @@ pub struct App {
     pub plugins: crate::plugins::PluginPool,
     pub plugin_files: Vec<PathBuf>,
     plugin_windows: Vec<vst3_host::PluginWindow>,
+    /// Plugin instances lent to export/analysis threads; dropped here, on the UI thread, once they are done.
+    offline_plugins: Vec<(crate::plugins::PluginPool, crate::plugins::Instances)>,
     failed_samples: std::collections::HashSet<PathBuf>,
 }
 
@@ -107,6 +109,7 @@ impl App {
             plugins: Default::default(),
             plugin_files: vec![],
             plugin_windows: vec![],
+            offline_plugins: vec![],
             failed_samples: Default::default(),
             settings,
         };
@@ -361,9 +364,10 @@ impl App {
     /// Exports on a worker thread; `reply` (if any) receives the result too.
     pub fn export_bg(&mut self, path: PathBuf, fmt: Format, mode: PlayMode, reply: Option<mpsc::Sender<Result<serde_json::Value, String>>>) {
         let (p, s, ff, tx) = (self.plugins.capture(self.project()), self.samples.clone(), self.settings.ffmpeg_path.clone(), self.jobs_tx.clone());
+        let pl = self.offline_plugins(&p);
         self.notify("Exportando…");
         std::thread::spawn(move || {
-            let r = export::export(&p, s, mode, &path, fmt, &ff);
+            let r = export::export(&p, s, pl, mode, &path, fmt, &ff);
             let _ = tx.send(match &r {
                 Ok(()) => format!("Exportado: {}", path.display()),
                 Err(e) => e.clone(),
@@ -448,6 +452,16 @@ impl App {
                 let _ = reply.send(r.map(|v| serde_json::json!(crate::stems::STEMS.iter().zip(v).collect::<std::collections::BTreeMap<_, _>>())));
             }
         });
+    }
+
+    /// Fresh plugin instances for an offline render of `p`. Created here because plugins must be
+    /// created and destroyed on the UI thread (JUCE plugins crash otherwise); the worker only processes.
+    pub fn offline_plugins(&mut self, p: &Project) -> crate::plugins::Instances {
+        let mut pool = crate::plugins::PluginPool::default();
+        pool.sync(p, export::EXPORT_SR as f64);
+        let inst = pool.instances();
+        self.offline_plugins.push((pool, inst.clone()));
+        inst
     }
 
     /// Opens the plugin's own window (instrument: channel id; effect: its `id`).
@@ -605,6 +619,8 @@ impl eframe::App for App {
             }
         }
         self.plugin_windows.retain(|w| w.is_open() && !w.closed_by_user());
+        self.offline_plugins.retain(|(_, inst)| Arc::strong_count(inst) > 1);
+        self.plugins.collect();
         self.shortcuts(ctx);
         self.autosave();
 

@@ -1,5 +1,6 @@
 use crate::dsp::{lin_to_db, sampler::SampleCache};
 use crate::project::{Project, PPQ, STEP};
+use crate::plugins::Instances;
 use crate::render::{Meter, PlayMode, Renderer};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
@@ -36,13 +37,11 @@ fn length_ticks(p: &Project, mode: PlayMode) -> u32 {
     }
 }
 
-fn run(p: &Project, s: Arc<SampleCache>, mode: PlayMode, sr: u32) -> (Vec<f32>, Vec<Meter>) {
+/// `pl`: plugin instances made for this render (on the UI thread: plugins must be created there).
+fn run(p: &Project, s: Arc<SampleCache>, pl: Instances, mode: PlayMode, sr: u32) -> (Vec<f32>, Vec<Meter>) {
     let mut r = Renderer::new(sr);
     r.set_project(Arc::new(p.clone()), s);
-    // Fresh instances (the live ones belong to the audio thread), from the state saved in `p`.
-    let mut pool = crate::plugins::PluginPool::default();
-    pool.sync(p, sr as f64);
-    r.set_plugins(pool.instances());
+    r.set_plugins(pl);
     r.set_mode(mode);
     r.play();
     let secs = length_ticks(p, mode) as f64 / PPQ as f64 * 60.0 / p.tempo as f64;
@@ -59,8 +58,8 @@ fn run(p: &Project, s: Arc<SampleCache>, mode: PlayMode, sr: u32) -> (Vec<f32>, 
 }
 
 /// Interleaved stereo: the song (or one loop of the pattern) plus a 2 s tail.
-pub fn render_offline(p: &Project, s: Arc<SampleCache>, mode: PlayMode, sr: u32) -> Vec<f32> {
-    run(p, s, mode, sr).0
+pub fn render_offline(p: &Project, s: Arc<SampleCache>, pl: Instances, mode: PlayMode, sr: u32) -> Vec<f32> {
+    run(p, s, pl, mode, sr).0
 }
 
 fn write_wav(path: &Path, data: &[f32]) -> Result<(), String> {
@@ -86,8 +85,8 @@ fn ffmpeg(bin: &Path, args: &[&str]) -> Result<(), String> {
     }
 }
 
-pub fn export(p: &Project, s: Arc<SampleCache>, mode: PlayMode, path: &Path, fmt: Format, ffmpeg_bin: &Path) -> Result<(), String> {
-    let data = render_offline(p, s, mode, EXPORT_SR);
+pub fn export(p: &Project, s: Arc<SampleCache>, pl: Instances, mode: PlayMode, path: &Path, fmt: Format, ffmpeg_bin: &Path) -> Result<(), String> {
+    let data = render_offline(p, s, pl, mode, EXPORT_SR);
     if fmt == Format::Wav {
         return write_wav(path, &data);
     }
@@ -125,8 +124,8 @@ fn db(x: f32) -> f32 {
 }
 
 /// Peak and RMS of every mixer track over the whole render (index 0 = master).
-pub fn analyze_mix(p: &Project, s: Arc<SampleCache>, mode: PlayMode) -> Vec<TrackLevels> {
-    let (_, meters) = run(p, s, mode, EXPORT_SR);
+pub fn analyze_mix(p: &Project, s: Arc<SampleCache>, pl: Instances, mode: PlayMode) -> Vec<TrackLevels> {
+    let (_, meters) = run(p, s, pl, mode, EXPORT_SR);
     meters
         .iter()
         .zip(&p.mixer)
@@ -158,7 +157,7 @@ mod tests {
     #[test]
     fn wav_roundtrip_length() {
         let path = tmp("a.wav");
-        export(&song(), Arc::default(), PlayMode::Song, &path, Format::Wav, Path::new("ffmpeg")).unwrap();
+        export(&song(), Arc::default(), Default::default(), PlayMode::Song, &path, Format::Wav, Path::new("ffmpeg")).unwrap();
         let r = hound::WavReader::open(&path).unwrap();
         assert_eq!(r.spec().channels, 2);
         assert_eq!(r.spec().sample_rate, EXPORT_SR);
@@ -167,7 +166,7 @@ mod tests {
 
     #[test]
     fn mp3_without_ffmpeg_errors() {
-        let e = export(&song(), Arc::default(), PlayMode::Song, &tmp("b.mp3"), Format::Mp3, Path::new("no_existe.exe")).unwrap_err();
+        let e = export(&song(), Arc::default(), Default::default(), PlayMode::Song, &tmp("b.mp3"), Format::Mp3, Path::new("no_existe.exe")).unwrap_err();
         assert!(e.contains("ffmpeg"), "{e}");
     }
 
@@ -177,14 +176,14 @@ mod tests {
         for (name, fmt) in [("c.mp3", Format::Mp3), ("c.mp4", Format::Mp4)] {
             let path = tmp(name);
             let _ = std::fs::remove_file(&path);
-            export(&song(), Arc::default(), PlayMode::Song, &path, fmt, Path::new("ffmpeg")).unwrap();
+            export(&song(), Arc::default(), Default::default(), PlayMode::Song, &path, fmt, Path::new("ffmpeg")).unwrap();
             assert!(std::fs::metadata(&path).unwrap().len() > 1024, "{name}");
         }
     }
 
     #[test]
     fn analyze_mix_reports_master_and_silent_tracks() {
-        let lv = analyze_mix(&song(), Arc::default(), PlayMode::Song);
+        let lv = analyze_mix(&song(), Arc::default(), Default::default(), PlayMode::Song);
         assert_eq!(lv.len(), 9);
         assert!(lv[0].peak_db > -30.0, "{}", lv[0].peak_db);
         assert_eq!(lv[3].peak_db, -120.0);
@@ -195,7 +194,7 @@ mod tests {
     fn pattern_mode_renders_one_loop_plus_tail() {
         let p = song();
         let id = p.patterns[0].id;
-        let frames = render_offline(&p, Arc::default(), PlayMode::Pattern { id }, EXPORT_SR).len() / 2;
+        let frames = render_offline(&p, Arc::default(), Default::default(), PlayMode::Pattern { id }, EXPORT_SR).len() / 2;
         assert_eq!(frames, 88200 + 2 * EXPORT_SR as usize);
     }
 }
@@ -215,7 +214,9 @@ mod plugin_tests {
         p.channels[0].instrument = Instrument::Plugin { path: path.into(), params: Default::default(), state: None };
         let pat = p.patterns[0].id;
         p.patterns[0].notes = vec![Note { channel: id, key: 60, start: 0, len: 96 * 2, velocity: 0.9 }, Note { channel: id, key: 64, start: 96 * 2, len: 96 * 2, velocity: 0.9 }];
-        let x = render_offline(&p, Arc::default(), PlayMode::Pattern { id: pat }, EXPORT_SR);
+        let mut pool = crate::plugins::PluginPool::default();
+        assert!(pool.sync(&p, EXPORT_SR as f64).is_empty());
+        let x = render_offline(&p, Arc::default(), pool.instances(), PlayMode::Pattern { id: pat }, EXPORT_SR);
         let peak = x.iter().fold(0f32, |m, v| m.max(v.abs()));
         assert!(peak > 0.01, "el plugin no sonó (pico {peak})");
     }
@@ -230,12 +231,12 @@ mod plugin_tests {
         p.patterns[0].notes = vec![Note { channel: id, key: 60, start: 0, len: 96 * 4, velocity: 0.9 }];
         crate::command::apply(&mut p, crate::command::Command::AddEffect { track: 5, effect: Effect::Plugin { id: 0, path: path.clone().into(), params: Default::default(), state: None } }).unwrap();
         let mut pool = crate::plugins::PluginPool::default();
-        assert!(pool.sync(&p, 44100.0).is_empty());
+        assert!(pool.sync(&p, EXPORT_SR as f64).is_empty());
         let Effect::Plugin { id: fx, .. } = p.mixer[5].effects[0] else { panic!() };
         let info = crate::plugins::describe(&pool.get(fx).unwrap().lock().unwrap());
         println!("{info}");
         assert!(!info["params"].as_array().unwrap().is_empty());
-        let x = render_offline(&p, Arc::default(), PlayMode::Pattern { id: pat }, EXPORT_SR);
+        let x = render_offline(&p, Arc::default(), pool.instances(), PlayMode::Pattern { id: pat }, EXPORT_SR);
         assert!(x.iter().all(|v| v.is_finite()));
         assert!(x.iter().fold(0f32, |m, v| m.max(v.abs())) > 0.01, "silencio tras el efecto");
     }

@@ -32,6 +32,7 @@ pub enum Request {
     Screenshot { path: Option<PathBuf> },
     AnalyzeAudio { path: PathBuf },
     ListPlugins,
+    OpenPluginWindow { channel: Option<u32>, track: Option<usize>, index: Option<usize> },
     PluginInfo { channel: Option<u32>, track: Option<usize>, index: Option<usize> },
     SeparateStems { path: PathBuf },
     GetSettings,
@@ -55,6 +56,7 @@ impl Request {
             Request::Screenshot { .. } => "screenshot",
             Request::AnalyzeAudio { .. } => "analyze_audio",
             Request::ListPlugins => "list_plugins",
+            Request::OpenPluginWindow { .. } => "open_plugin_window",
             Request::PluginInfo { .. } => "plugin_info",
             Request::SeparateStems { .. } => "separate_stems",
             Request::GetSettings => "get_settings",
@@ -114,6 +116,20 @@ fn connection(stream: TcpStream, tx: mpsc::Sender<Pending>, ctx: Option<egui::Co
         if writeln!(out, "{resp}").is_err() {
             return;
         }
+    }
+}
+
+const NO_PLUGIN: &str = "no hay un plugin cargado ahí (indica channel, o track e index de un efecto plugin)";
+
+/// Instance id of the plugin a request points at: an instrument channel or a mixer effect.
+fn plugin_id(app: &App, channel: Option<u32>, track: Option<usize>, index: Option<usize>) -> Option<u32> {
+    match (channel, track, index) {
+        (Some(c), _, _) => Some(c),
+        (None, Some(t), Some(i)) => match app.project().mixer.get(t).and_then(|m| m.effects.get(i)) {
+            Some(crate::project::Effect::Plugin { id, .. }) => Some(*id),
+            _ => None,
+        },
+        _ => None,
     }
 }
 
@@ -210,19 +226,17 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
             app.refresh_plugins();
             Ok(json!({ "plugins": app.plugin_files }))
         }
+        Request::OpenPluginWindow { channel, track, index } => match plugin_id(app, channel, track, index) {
+            Some(id) => {
+                app.open_plugin_editor(id);
+                Ok(json!({ "opened": id }))
+            }
+            None => Err(NO_PLUGIN.into()),
+        },
         Request::PluginInfo { channel, track, index } => {
-            let p = app.project();
-            let id = match (channel, track, index) {
-                (Some(c), _, _) => Some(c),
-                (None, Some(t), Some(i)) => match p.mixer.get(t).and_then(|m| m.effects.get(i)) {
-                    Some(crate::project::Effect::Plugin { id, .. }) => Some(*id),
-                    _ => None,
-                },
-                _ => None,
-            };
-            match id.and_then(|id| app.plugins.get(id)) {
+            match plugin_id(app, channel, track, index).and_then(|id| app.plugins.get(id)) {
                 Some(pl) => Ok(crate::plugins::describe(&pl.lock().unwrap_or_else(|e| e.into_inner()))),
-                None => Err("no hay un plugin cargado ahí (indica channel, o track e index de un efecto plugin)".into()),
+                None => Err(NO_PLUGIN.into()),
             }
         }
         Request::AnalyzeAudio { path } => {
@@ -238,8 +252,9 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
         }
         Request::AnalyzeMix { mode } => {
             let (p, s, mode, reply) = (app.plugins.capture(app.project()), app.samples.clone(), mode.unwrap_or_else(|| app.render_mode()), reply.clone());
+            let pl = app.offline_plugins(&p);
             std::thread::spawn(move || {
-                let _ = reply.send(Ok(json!({ "mode": mode, "tracks": analyze_mix(&p, s, mode) })));
+                let _ = reply.send(Ok(json!({ "mode": mode, "tracks": analyze_mix(&p, s, pl, mode) })));
             });
             return None;
         }

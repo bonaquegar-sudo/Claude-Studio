@@ -50,6 +50,7 @@ pub fn tools() -> Value {
         tool("separate_stems", "Separa una canción en 4 pistas con IA (Demucs): drums, bass, other, vocals. Devuelve la ruta WAV de cada una, guardadas en samples/stems/ del proyecto. Tarda segundos con GPU; la primera vez instala Demucs (~3 GB, varios minutos).", json!({ "path": { "type": "string", "description": "Ruta absoluta de la canción" } }), &["path"]),
         tool("list_plugins", "Plugins VST3 disponibles (.vst3): los de plugins/ de la carpeta del proyecto, las carpetas de ajustes (plugin_dirs) y la carpeta VST3 del sistema.", json!({}), &[]),
         tool("plugin_info", "Nombre y parámetros de un plugin cargado (id, nombre, valor 0..1, texto que muestra el plugin). Instrumento: {channel}. Efecto: {track, index}.", json!({ "channel": { "type": "integer" }, "track": { "type": "integer" }, "index": { "type": "integer" } }), &[]),
+        tool("open_plugin_window", "Abre la ventana propia de un plugin para que el usuario la vea y toque. Instrumento: {channel}. Efecto: {track, index}.", json!({ "channel": { "type": "integer" }, "track": { "type": "integer" }, "index": { "type": "integer" } }), &[]),
         tool("get_settings", "Ajustes de la app (tema, audio, carpetas de samples, ffmpeg, autoguardado…) y dispositivos de audio disponibles.", json!({}), &[]),
         tool("set_settings", "Cambia ajustes: pasa solo los campos a cambiar, con los nombres de get_settings (p. ej. {\"ffmpeg_path\":\"C:/ffmpeg/bin/ffmpeg.exe\"} o {\"sample_dirs\":[\"C:/samples\"]}).", json!({}), &[]),
     ] })
@@ -162,7 +163,7 @@ fn call_tool(port: u16, name: &str, args: Value, spawn: bool) -> Result<Value, S
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             return Ok(json!([{ "type": "image", "data": base64(&bytes), "mimeType": "image/png" }]));
         }
-        "get_project" | "apply" | "transport" | "export" | "analyze_mix" | "analyze_audio" | "separate_stems" | "plugin_info" => (name, args),
+        "get_project" | "apply" | "transport" | "export" | "analyze_mix" | "analyze_audio" | "separate_stems" | "plugin_info" | "open_plugin_window" => (name, args),
         "list_plugins" => (name, Value::Null),
         _ => return Err(format!("herramienta desconocida: {name}")),
     };
@@ -237,7 +238,7 @@ mod tests {
     fn tools_list_has_all_tools() {
         let t = tools();
         let names: Vec<&str> = t["tools"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot", "analyze_audio", "separate_stems", "list_plugins", "plugin_info", "get_settings", "set_settings"] {
+        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot", "analyze_audio", "separate_stems", "list_plugins", "plugin_info", "open_plugin_window", "get_settings", "set_settings"] {
             assert!(names.contains(&n), "{n}");
         }
         for x in t["tools"].as_array().unwrap() {

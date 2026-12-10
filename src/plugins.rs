@@ -41,6 +41,8 @@ pub struct PluginPool {
     slots: HashMap<u32, Slot>,
     /// Paths that failed to load, so a broken plugin is not retried on every edit.
     failed: HashMap<PathBuf, String>,
+    /// Removed instances the audio thread may still hold: freed by `collect` on the UI thread.
+    retired: Vec<Shared>,
 }
 
 pub fn load(path: &Path, sr: f64) -> Result<Plugin, String> {
@@ -78,7 +80,10 @@ impl PluginPool {
     /// state and parameters. Returns load errors.
     pub fn sync(&mut self, p: &Project, sr: f64) -> Vec<String> {
         let want = wanted(p);
-        self.slots.retain(|id, s| want.iter().any(|w| w.0 == *id && w.1 == &s.path));
+        let gone: Vec<u32> = self.slots.iter().filter(|(id, s)| !want.iter().any(|w| w.0 == **id && w.1 == &s.path)).map(|(id, _)| *id).collect();
+        for id in gone {
+            self.retired.extend(self.slots.remove(&id).map(|s| s.plugin));
+        }
         let mut errors = vec![];
         for (id, path, params, state) in want {
             if !self.slots.contains_key(&id) {
@@ -125,6 +130,11 @@ impl PluginPool {
 
     pub fn get(&self, id: u32) -> Option<&Shared> {
         self.slots.get(&id).map(|s| &s.plugin)
+    }
+
+    /// Frees retired instances nobody else holds any more. Call from the UI thread.
+    pub fn collect(&mut self) {
+        self.retired.retain(|p| Arc::strong_count(p) > 1);
     }
 
     pub fn clear_failed(&mut self) {
