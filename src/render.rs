@@ -33,6 +33,8 @@ struct Active {
     /// Frames until note-off (synth) or cut (audio clip).
     off_in: Option<u32>,
     cut: bool,
+    /// Playlist track it was started from (song mode): muting the track silences it at once.
+    track: Option<usize>,
 }
 
 #[derive(Clone, Copy, Default)]
@@ -159,12 +161,13 @@ impl Renderer {
         self.playing = true;
         self.resync = true;
     }
-    /// Stops the transport and releases every note (drum tails ring out).
+    /// Stops the transport and releases every note (drum and synth tails ring out). Samples have no
+    /// release and can last minutes, so they stop here.
     pub fn stop(&mut self) {
         self.playing = false;
         for v in &mut self.voices {
             v.voice.note_off();
-            if v.channel.is_none() {
+            if v.channel.is_none() || matches!(v.voice, Voice::Sample(_)) {
                 v.cut = true;
             }
         }
@@ -172,7 +175,7 @@ impl Renderer {
     pub fn seek(&mut self, tick: f64) {
         self.tick = tick.max(0.0);
         self.resync = true;
-        self.voices.retain(|v| v.channel.is_some());
+        self.voices.retain(|v| v.channel.is_some() && !matches!(v.voice, Voice::Sample(_)));
     }
     pub fn tick(&self) -> f64 {
         self.tick
@@ -196,16 +199,19 @@ impl Renderer {
             .collect()
     }
 
-    fn start_voice(&mut self, voice: Voice, channel: Option<u32>, mixer: usize, delay: u32, off_in: Option<u32>) {
+    fn start_voice(&mut self, voice: Voice, channel: Option<u32>, mixer: usize, delay: u32, off_in: Option<u32>, track: Option<usize>) {
         if self.voices.len() >= MAX_VOICES {
             self.voices.remove(0);
         }
-        self.voices.push(Active { voice, channel, mixer, delay, off_in, cut: false });
+        self.voices.push(Active { voice, channel, mixer, delay, off_in, cut: false, track });
     }
 
     /// Schedules notes of `pat` whose (swung) start falls in local ticks [a, b).
     /// `base` = absolute tick of local 0; frame offset computed from `t0`.
-    fn schedule_pattern(&mut self, pat: &Pattern, a: f64, b: f64, base: f64, t0: f64, limit: Option<f64>) {
+    /// `chase`: also start samples whose note began before `a`, part-way through (after play or a jump,
+    /// so a long sample keeps sounding from where the song is).
+    #[allow(clippy::too_many_arguments)]
+    fn schedule_pattern(&mut self, pat: &Pattern, a: f64, b: f64, base: f64, t0: f64, limit: Option<f64>, track: Option<usize>, chase: bool) {
         let tpf = self.ticks_per_frame();
         let sr = self.sr as f32;
         let swing = self.p.swing as f64 * STEP as f64 / 2.0;
@@ -215,14 +221,22 @@ impl Renderer {
             if n.start % STEP == 0 && (n.start / STEP) % 2 == 1 {
                 s += swing;
             }
-            if s < a || s >= b || limit.is_some_and(|l| s >= l) {
+            let late = s < a;
+            if (late && !(chase && matches!(p.channel(n.channel).map(|c| &c.instrument), Some(Instrument::Sampler { .. })))) || s >= b || limit.is_some_and(|l| s >= l) {
                 continue;
             }
             let Some(ch) = p.channel(n.channel) else { continue };
-            let Some(v) = Voice::new(&ch.instrument, n.key, n.velocity, sr, &self.samples) else { continue };
+            let Some(mut v) = Voice::new(&ch.instrument, n.key, n.velocity, sr, &self.samples) else { continue };
+            if late {
+                let Voice::Sample(sv) = &mut v else { continue };
+                sv.skip((t0 - (base + s)) / tpf);
+                if sv.done() {
+                    continue;
+                }
+            }
             let delay = ((base + s - t0) / tpf).max(0.0) as u32;
             let off = (n.len as f64 / tpf) as u32;
-            self.start_voice(v, Some(ch.id), ch.mixer_track.min(p.mixer.len() - 1), delay, Some(off));
+            self.start_voice(v, Some(ch.id), ch.mixer_track.min(p.mixer.len() - 1), delay, Some(off), track);
         }
     }
 
@@ -235,9 +249,9 @@ impl Renderer {
                 let len = (pat.length_steps * STEP) as f64;
                 let base = (t0 / len).floor() * len;
                 let (a, b) = (t0 - base, t1 - base);
-                self.schedule_pattern(pat, a, b.min(len), base, t0, None);
+                self.schedule_pattern(pat, a, b.min(len), base, t0, None, None, false);
                 if b > len {
-                    self.schedule_pattern(pat, 0.0, b - len, base + len, t0, None);
+                    self.schedule_pattern(pat, 0.0, b - len, base + len, t0, None, None, false);
                 }
             }
             PlayMode::Song => {
@@ -261,7 +275,8 @@ impl Renderer {
                             let mut rep = (la / len).floor();
                             while rep * len < lb {
                                 let rb = rep * len;
-                                self.schedule_pattern(pat, (la - rb).max(0.0), (lb - rb).min(len), cs + rb, t0, Some(c.len as f64 - rb));
+                                let chase = resync && rb <= la;
+                                self.schedule_pattern(pat, (la - rb).max(0.0), (lb - rb).min(len), cs + rb, t0, Some(c.len as f64 - rb), Some(c.track), chase);
                                 rep += 1.0;
                             }
                         }
@@ -277,7 +292,7 @@ impl Renderer {
                             v.skip(into / tpf);
                             let off = ((ce - t0.max(cs)) / tpf) as u32;
                             let mixer = (c.track + 1).min(p.mixer.len() - 1);
-                            self.start_voice(Voice::Sample(v), None, mixer, delay, Some(off));
+                            self.start_voice(Voice::Sample(v), None, mixer, delay, Some(off), Some(c.track));
                         }
                     }
                 }
@@ -348,12 +363,14 @@ impl Renderer {
             b[1][..n].fill(0.0);
         }
         let chans = &self.chans;
+        let tracks = &self.p.tracks;
         for v in &mut self.voices {
             let cm = v.channel.and_then(|id| chans.iter().find(|c| c.id == id).copied());
             let (gl, gr, mute) = match cm {
                 Some(c) => (c.gl, c.gr, c.mute),
                 None => (1.0, 1.0, false),
             };
+            let mute = mute || v.track.is_some_and(|t| tracks.get(t).is_some_and(|t| t.mute));
             let bus = &mut self.bus[v.mixer];
             for i in 0..n {
                 if v.delay > 0 {
@@ -639,5 +656,68 @@ mod tests {
         let m = r.meters();
         assert_eq!(m.len(), 9);
         assert!(m[0].peak > 0.05 && m[1].peak > 0.05 && m[3].peak == 0.0);
+    }
+
+    /// Song with one sampler channel playing a 10 s tone from a single 1/16 note, on playlist track 0.
+    fn long_sample_song() -> Renderer {
+        let mut p = base();
+        let path = std::path::PathBuf::from("tono-largo.wav");
+        p.channels[0].instrument = Instrument::Sampler { path: path.clone(), root_key: 60 };
+        step(&mut p, 0, 0);
+        let pat = p.patterns[0].id;
+        p.clips.push(Clip { id: 900, track: 0, start: 0, len: 64 * STEP, source: ClipSource::Pattern { pattern: pat } });
+        let mut cache = SampleCache::default();
+        cache.insert(&path, Arc::new(crate::dsp::sampler::Sample { data: (0..SR as usize * 10).map(|i| (i as f32 * 0.05).sin() * 0.5).collect(), sr: SR }));
+        let mut r = Renderer::new(SR);
+        r.set_project(Arc::new(p), Arc::new(cache));
+        r.set_mode(PlayMode::Song);
+        r.play();
+        r
+    }
+
+    fn loud(x: &[f32]) -> bool {
+        x.iter().any(|s| *s > 0.02)
+    }
+
+    #[test]
+    fn stop_silences_long_samples() {
+        let mut r = long_sample_song();
+        assert!(loud(&run(&mut r, 20000)));
+        r.stop();
+        let after = run(&mut r, 20000);
+        assert!(!loud(&after[2000..]), "sigue sonando tras parar");
+    }
+
+    #[test]
+    fn seek_silences_long_samples() {
+        let mut r = long_sample_song();
+        assert!(loud(&run(&mut r, 20000)));
+        r.stop();
+        r.seek(0.0);
+        assert!(!loud(&run(&mut r, 20000)[2000..]), "sigue sonando tras volver atrás");
+    }
+
+    #[test]
+    fn muting_a_playlist_track_silences_what_is_already_playing() {
+        let mut r = long_sample_song();
+        assert!(loud(&run(&mut r, 20000)));
+        let mut p = (*r.p).clone();
+        p.tracks[0].mute = true;
+        r.set_project(Arc::new(p.clone()), r.samples.clone());
+        assert!(!loud(&run(&mut r, 20000)[2000..]), "la pista silenciada sigue sonando");
+        p.tracks[0].mute = false;
+        r.set_project(Arc::new(p), r.samples.clone());
+        assert!(loud(&run(&mut r, 20000)), "al quitar el silencio vuelve a sonar");
+    }
+
+    #[test]
+    fn resuming_mid_song_picks_up_long_samples() {
+        let mut r = long_sample_song();
+        run(&mut r, 20000);
+        r.stop();
+        r.seek(PPQ as f64 * 6.0); // mid-bar: the 10 s note is still going, the next trigger is far
+        r.play();
+        let out = run(&mut r, 4000);
+        assert!(first_sound(&out, 0) < 128, "el sample no continúa al reanudar: {}", first_sound(&out, 0));
     }
 }

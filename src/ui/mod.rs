@@ -283,8 +283,13 @@ impl App {
         self.send(AudioMsg::Seek(tick));
     }
 
+    /// Stops where it is (■ rewinds; this does not).
+    pub fn pause(&mut self) {
+        self.send(AudioMsg::Stop);
+    }
+
     pub fn toggle_play(&mut self) {
-        if self.playing() { self.stop() } else { self.play() }
+        if self.playing() { self.pause() } else { self.play() }
     }
 
     pub fn new_project(&mut self) {

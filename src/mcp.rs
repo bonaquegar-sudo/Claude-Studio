@@ -40,7 +40,7 @@ pub fn tools() -> Value {
         tool("undo", "Deshace el último lote.", json!({}), &[]),
         tool("redo", "Rehace.", json!({}), &[]),
         tool("list_sounds", "Presets de instrumentos (con sus parámetros), efectos con valores por defecto y samples de las carpetas del usuario.", json!({}), &[]),
-        tool("transport", "Reproducción. action: play|stop|seek|none. mode cambia entre patrón y canción; pattern selecciona el patrón actual.", json!({ "action": { "type": "string", "enum": ["play", "stop", "seek", "none"] }, "tick": { "type": "number" }, "mode": mode, "pattern": { "type": "integer" } }), &["action"]),
+        tool("transport", "Reproducción. action: play|pause (se queda donde está)|stop (vuelve al principio)|seek|none. mode cambia entre patrón y canción; pattern selecciona el patrón actual.", json!({ "action": { "type": "string", "enum": ["play", "pause", "stop", "seek", "none"] }, "tick": { "type": "number" }, "mode": mode, "pattern": { "type": "integer" } }), &["action"]),
         tool("export", "Exporta a WAV, MP3 o MP4 (según la extensión de path, o format).", json!({ "path": { "type": "string" }, "format": { "type": "string", "enum": ["wav", "mp3", "mp4"] }, "mode": mode }), &["path"]),
         tool("analyze_mix", "Renderiza y devuelve pico y RMS (dBFS) por pista del mezclador. Úsalo para equilibrar: master con pico ≈ -1 dB, nada a 0.", json!({ "mode": mode }), &[]),
         tool("save_project", "Guarda el proyecto (.estudio). Sin path usa el archivo actual.", json!({ "path": { "type": "string" } }), &[]),

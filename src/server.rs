@@ -209,6 +209,7 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
             match action.as_str() {
                 "play" => app.play(),
                 "stop" => app.stop(),
+                "pause" => app.pause(),
                 "seek" => app.seek(tick.unwrap_or(0.0)),
                 "none" => {}
                 a => return Some(Err(format!("acción desconocida '{a}' (play, stop, seek, none)"))),
