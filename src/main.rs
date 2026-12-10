@@ -1,4 +1,5 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+mod analysis;
 mod audio;
 mod command;
 mod dsp;
@@ -9,6 +10,7 @@ mod project;
 mod render;
 mod server;
 mod settings;
+mod stems;
 mod ui;
 
 fn main() {

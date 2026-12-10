@@ -390,6 +390,53 @@ impl App {
         Ok(())
     }
 
+    pub fn analyze_bg(&mut self, path: PathBuf) {
+        let tx = self.jobs_tx.clone();
+        self.notify("Analizando…");
+        std::thread::spawn(move || {
+            let _ = tx.send(match crate::analysis::analyze_file(&path) {
+                Ok(v) => format!("{}: {} BPM · {}", path.file_name().unwrap_or_default().to_string_lossy(), v["bpm"], v["key"]["name"].as_str().unwrap_or("?")),
+                Err(e) => e,
+            });
+        });
+    }
+
+    /// Copies a song into the project's samples/ (or just lists it, for an untitled project).
+    pub fn import_dialog(&mut self) {
+        let Some(src) = rfd::FileDialog::new().add_filter("Audio", &["wav", "mp3", "flac", "ogg", "aif", "aiff"]).pick_file() else { return };
+        let Some(dir) = self.file.as_deref().map(crate::folder::samples_dir) else {
+            self.settings.sample_dirs.push(src.parent().unwrap_or(Path::new(".")).to_path_buf());
+            let _ = self.settings.save();
+            return self.refresh_samples();
+        };
+        let dest = dir.join(src.file_name().unwrap_or_default());
+        match std::fs::create_dir_all(&dir).and_then(|_| std::fs::copy(&src, &dest)) {
+            Ok(_) => {
+                self.notify(format!("Importado: {}", dest.display()));
+                self.refresh_samples();
+            }
+            Err(e) => self.notify(format!("no se pudo importar: {e}")),
+        }
+    }
+
+    /// Separates `song` into stems on a worker thread (into the project's samples/, or next to the song).
+    pub fn separate_bg(&mut self, song: PathBuf, reply: Option<mpsc::Sender<Result<serde_json::Value, String>>>) {
+        let samples = self.file.as_deref().map(crate::folder::samples_dir).unwrap_or_else(|| song.with_extension("").with_file_name("samples"));
+        let tx = self.jobs_tx.clone();
+        self.notify("Separando pistas… (la primera vez instala Demucs y tarda unos minutos)");
+        std::thread::spawn(move || {
+            let r = crate::stems::separate(&song, &samples);
+            let _ = tx.send(match &r {
+                Ok(_) => format!("Pistas separadas en {}", samples.join("stems").display()),
+                Err(e) => e.clone(),
+            });
+            let _ = tx.send(REFRESH.into());
+            if let Some(reply) = reply {
+                let _ = reply.send(r.map(|v| serde_json::json!(crate::stems::STEMS.iter().zip(v).collect::<std::collections::BTreeMap<_, _>>())));
+            }
+        });
+    }
+
     pub fn refresh_samples(&mut self) {
         self.failed_samples.clear();
         fn walk(dir: &Path, out: &mut Vec<PathBuf>, depth: u32) {
@@ -490,6 +537,9 @@ impl App {
     }
 }
 
+/// Job message asking the UI to rescan samples (new stems appeared).
+const REFRESH: &str = "\u{0}refresh";
+
 fn parse_project(s: &str) -> Result<Project, String> {
     let p: Project = serde_json::from_str(s).map_err(|e| format!("proyecto inválido: {e}"))?;
     crate::command::validate(&p).map_err(|e| format!("proyecto inválido: {e}"))?;
@@ -508,7 +558,11 @@ impl eframe::App for App {
             self.applied_settings = Some(self.settings.clone());
         }
         while let Ok(msg) = self.jobs_rx.try_recv() {
-            self.notify(msg);
+            if msg == REFRESH {
+                self.refresh_samples();
+            } else {
+                self.notify(msg);
+            }
         }
         if let Some(a) = &self.audio {
             let m = a.status.take_meters();

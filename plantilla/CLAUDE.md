@@ -5,7 +5,7 @@ Esta carpeta es **una canción**. Aquí trabajas con Estudio (el DAW estilo FL S
 ## Carpeta
 
 - `proyecto.estudio`: el proyecto. Estudio lo abre al conectarte y lo autoguarda. Guárdalo con `save_project` al terminar cada parte.
-- `samples/`: sonidos de esta canción. Lo que pongas aquí aparece en el navegador de la app. Cárgalo con `add_channel` y `{"type":"sampler","path":"<ruta absoluta>"}`.
+- `samples/`: sonidos de esta canción (y las canciones a remezclar; `separate_stems` deja aquí sus pistas, en `samples/stems/`). Lo que pongas aquí aparece en el navegador de la app. Cárgalo con `add_channel` y `{"type":"sampler","path":"<ruta absoluta>"}`.
 - `herramientas/`: tus propias herramientas (ver más abajo).
 - `plugins/`: reservado para plugins externos.
 - `exports/`: exporta aquí (`export` con `path` en esta carpeta).

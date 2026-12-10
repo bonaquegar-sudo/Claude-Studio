@@ -19,16 +19,31 @@ pub fn show(app: &mut App, ctx: &egui::Context) {
                 if app.settings.sample_dirs.is_empty() {
                     ui.label(RichText::new("Añade carpetas en Ajustes").weak());
                 }
-                if ui.small_button("↻ Actualizar").clicked() {
-                    app.refresh_samples();
-                }
+                ui.horizontal(|ui| {
+                    if ui.small_button("↻ Actualizar").clicked() {
+                        app.refresh_samples();
+                    }
+                    if ui.small_button("+ Importar canción").on_hover_text("Copia un audio a samples/ del proyecto").clicked() {
+                        app.import_dialog();
+                    }
+                });
                 let files = app.sample_files.clone();
                 for f in files {
                     let name = f.file_name().unwrap_or_default().to_string_lossy().to_string();
-                    let r = ui.selectable_label(false, &name).on_hover_text(format!("{}\nClic: añadir como canal", f.display()));
+                    let r = ui.selectable_label(false, &name).on_hover_text(format!("{}\nClic: añadir como canal · Arrastrar: a la playlist · Clic derecho: analizar o separar", f.display()));
                     if r.clicked() {
                         add_channel(app, name.rsplit_once('.').map_or(name.clone(), |x| x.0.to_string()), Instrument::Sampler { path: f.clone(), root_key: 60 });
                     }
+                    r.context_menu(|ui| {
+                        if ui.button("Analizar BPM y tonalidad").clicked() {
+                            app.analyze_bg(f.clone());
+                            ui.close();
+                        }
+                        if ui.button("Separar pistas (IA)").clicked() {
+                            app.separate_bg(f.clone(), None);
+                            ui.close();
+                        }
+                    });
                     r.dnd_set_drag_payload(f);
                 }
             });

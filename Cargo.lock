@@ -1080,6 +1080,7 @@ dependencies = [
  "hound",
  "png",
  "rfd",
+ "rustfft",
  "serde",
  "serde_json",
  "symphonia",

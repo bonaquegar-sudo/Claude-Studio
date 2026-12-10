@@ -60,6 +60,13 @@ Pasos de 0 a 15 (1/16). "K" kick, "S" snare/clap, "H" hat cerrado, "O" hat abier
 - K: 0, 4, 8, 12 · clap: 4, 12 · O: 2, 6, 10, 14 · H cerrado en semicorcheas suaves.
 - Bajo en contratiempo, acordes con Pad (filtro low_pass que se abre en el arreglo).
 
-## Remix de una canción del usuario
+## Remix de una canción del usuario ("pásame esta canción a trap")
 
-Pon el audio en `samples/`. Detecta su tempo, o pregúntaselo al usuario, y pon ese BPM. Añádelo como clip de audio y construye la batería y el bajo del género nuevo encima. Si hay que trocearlo o separarlo, crea la herramienta en `herramientas/` (ver CLAUDE.md).
+1. Copia la canción a `samples/` del proyecto (si te da otra ruta) y llama a `analyze_audio` con su ruta absoluta: te da `bpm`, `first_beat_s` y `key` (tonalidad).
+   - El BPM puede salir a la mitad o al doble del real: elige el que encaje con el género (trap 130–150 o medio tiempo 65–75, boom bap 85–95…).
+   - Estudio aún no cambia el tempo del audio: el proyecto va al BPM de la canción (o a su doble/mitad, que cuadra igual).
+2. `separate_stems` con la misma ruta: devuelve `drums`, `bass`, `other` y `vocals` (WAV en `samples/stems/`). La primera vez instala Demucs y tarda varios minutos; avisa al usuario.
+3. `set_tempo` al BPM elegido. Pon los stems que quieras conservar como clips de audio desde el compás 0, alineados con la rejilla: `offset` = `first_beat_s × bpm / 60 × 96` ticks (salta la entrada hasta el primer pulso) y `len` = la duración en ticks (`duration_s × bpm / 60 × 96`).
+   - Remix típico: conserva `vocals` (y a veces `other` para la armonía); sustituye `drums` y `bass` por los del género nuevo.
+4. Construye el género nuevo encima con la receta de arriba, en la tonalidad de `key`: tónica `key.tonic` (0 = Do … 9 = La), menor si `key.minor`. El bajo y los acordes, en esa escala.
+5. Mezcla con `analyze_mix`: baja un poco los stems originales (volumen 0.7–0.8) y deja hueco a la voz con EQ en lo demás.

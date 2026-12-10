@@ -30,6 +30,8 @@ pub enum Request {
     Open { path: PathBuf },
     New,
     Screenshot { path: Option<PathBuf> },
+    AnalyzeAudio { path: PathBuf },
+    SeparateStems { path: PathBuf },
     GetSettings,
     SetSettings { settings: Value },
 }
@@ -49,6 +51,8 @@ impl Request {
             Request::Open { .. } => "open",
             Request::New => "new",
             Request::Screenshot { .. } => "screenshot",
+            Request::AnalyzeAudio { .. } => "analyze_audio",
+            Request::SeparateStems { .. } => "separate_stems",
             Request::GetSettings => "get_settings",
             Request::SetSettings { .. } => "set_settings",
         }
@@ -181,6 +185,17 @@ pub fn handle(app: &mut App, req: Request, reply: &Reply) -> Option<Result<Value
             };
             let mode = mode.unwrap_or_else(|| app.render_mode());
             app.export_bg(path, fmt, mode, Some(reply.clone()));
+            return None;
+        }
+        Request::AnalyzeAudio { path } => {
+            let reply = reply.clone();
+            std::thread::spawn(move || {
+                let _ = reply.send(crate::analysis::analyze_file(&path));
+            });
+            return None;
+        }
+        Request::SeparateStems { path } => {
+            app.separate_bg(path, Some(reply.clone()));
             return None;
         }
         Request::AnalyzeMix { mode } => {

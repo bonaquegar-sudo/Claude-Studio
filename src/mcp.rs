@@ -10,7 +10,7 @@ const PROTOCOL: &str = "2025-06-18";
 
 const INSTRUCTIONS: &str = "Estudio es un DAW estilo FL Studio que controlas por completo con estas herramientas; el usuario ve cada cambio en directo y puede deshacerlo con Ctrl+Z. \
 Flujo: get_project → apply (lotes de órdenes; cada lote es un paso de deshacer) → transport play → analyze_mix para revisar niveles → export. \
-Usa screenshot para ver la interfaz y get_settings/set_settings para los ajustes. new_project y open_project no se deshacen con Ctrl+Z: el proyecto anterior se guarda antes. Tiempo en ticks: 96 por negra, 24 por paso de 1/16. Nota 60 = C4.";
+Para remezclar una canción: analyze_audio (BPM, tonalidad) y separate_stems (voz, batería, bajo, resto); la receta está en el skill estudio-beats. Usa screenshot para ver la interfaz y get_settings/set_settings para los ajustes. new_project y open_project no se deshacen con Ctrl+Z: el proyecto anterior se guarda antes. Tiempo en ticks: 96 por negra, 24 por paso de 1/16. Nota 60 = C4.";
 
 const APPLY_DOC: &str = r#"Aplica un lote de órdenes al proyecto (todas o ninguna; un paso de deshacer). Devuelve los ids creados en orden.
 Unidades: tiempo en ticks (PPQ 96; 1 paso 1/16 = 24 ticks; 1 compás 4/4 = 384). key MIDI 0..127 (60 = C4). volume lineal 0..2 (0.8 por defecto). pan -1..1. velocity 0..1.
@@ -45,6 +45,8 @@ pub fn tools() -> Value {
         tool("open_project", "Abre un proyecto .estudio.", json!({ "path": { "type": "string" } }), &["path"]),
         tool("new_project", "Proyecto nuevo (kick, snare, clap, hat, synth y un patrón vacío).", json!({}), &[]),
         tool("screenshot", "Captura la ventana de la app y la devuelve como imagen.", json!({}), &[]),
+        tool("analyze_audio", "Analiza un archivo de audio (una canción para remezclar): devuelve bpm, tonalidad (key.name, p. ej. \"La menor\"; key.tonic 0=Do…11=Si; key.minor) y duración en segundos.", json!({ "path": { "type": "string", "description": "Ruta absoluta del WAV/MP3/FLAC" } }), &["path"]),
+        tool("separate_stems", "Separa una canción en 4 pistas con IA (Demucs): drums, bass, other, vocals. Devuelve la ruta WAV de cada una, guardadas en samples/stems/ del proyecto. Tarda segundos con GPU; la primera vez instala Demucs (~3 GB, varios minutos).", json!({ "path": { "type": "string", "description": "Ruta absoluta de la canción" } }), &["path"]),
         tool("get_settings", "Ajustes de la app (tema, audio, carpetas de samples, ffmpeg, autoguardado…) y dispositivos de audio disponibles.", json!({}), &[]),
         tool("set_settings", "Cambia ajustes: pasa solo los campos a cambiar, con los nombres de get_settings (p. ej. {\"ffmpeg_path\":\"C:/ffmpeg/bin/ffmpeg.exe\"} o {\"sample_dirs\":[\"C:/samples\"]}).", json!({}), &[]),
     ] })
@@ -81,7 +83,8 @@ pub fn call(port: u16, method: &str, params: Value, spawn: bool) -> Result<Value
         }
         Err(_) => return Err(format!("No puedo conectar con Estudio en el puerto {port}")),
     };
-    stream.set_read_timeout(Some(Duration::from_secs(300))).ok();
+    // Stem separation can take minutes (and installing Demucs the first time, longer).
+    stream.set_read_timeout(Some(Duration::from_secs(3600))).ok();
     let mut req = json!({ "id": 1, "method": method });
     if !params.is_null() {
         req["params"] = params;
@@ -156,7 +159,7 @@ fn call_tool(port: u16, name: &str, args: Value, spawn: bool) -> Result<Value, S
             let bytes = std::fs::read(path).map_err(|e| e.to_string())?;
             return Ok(json!([{ "type": "image", "data": base64(&bytes), "mimeType": "image/png" }]));
         }
-        "get_project" | "apply" | "transport" | "export" | "analyze_mix" => (name, args),
+        "get_project" | "apply" | "transport" | "export" | "analyze_mix" | "analyze_audio" | "separate_stems" => (name, args),
         _ => return Err(format!("herramienta desconocida: {name}")),
     };
     let r = call(port, method, params, spawn)?;
@@ -230,7 +233,7 @@ mod tests {
     fn tools_list_has_all_tools() {
         let t = tools();
         let names: Vec<&str> = t["tools"].as_array().unwrap().iter().map(|x| x["name"].as_str().unwrap()).collect();
-        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot", "get_settings", "set_settings"] {
+        for n in ["get_project", "apply", "undo", "redo", "list_sounds", "transport", "export", "analyze_mix", "save_project", "open_project", "new_project", "screenshot", "analyze_audio", "separate_stems", "get_settings", "set_settings"] {
             assert!(names.contains(&n), "{n}");
         }
         for x in t["tools"].as_array().unwrap() {
