@@ -172,8 +172,13 @@ pub enum Effect {
     Filter { mode: FilterMode, cutoff: f32, resonance: f32 },
     /// Modulated delay: rate Hz, depth 0..1, mix 0..1.
     Chorus { rate: f32, depth: f32, mix: f32 },
-    /// Brickwall peak limiter.
-    Limiter { ceiling_db: f32, release_ms: f32 },
+    /// Brickwall peak limiter. `gain_db` drives the input into it (loudness).
+    Limiter {
+        ceiling_db: f32,
+        release_ms: f32,
+        #[serde(default)]
+        gain_db: f32,
+    },
     /// Lo-fi: bits 1..16, downsample 1..64 (sample hold).
     Bitcrusher { bits: f32, downsample: f32, mix: f32 },
     /// External VST3 effect. `id` names the running instance (0 = assign one).
@@ -391,6 +396,7 @@ pub fn param_mut<'a>(e: &'a mut Effect, name: &str) -> Option<&'a mut f32> {
         | (Effect::Chorus { mix: v, .. }, "mix")
         | (Effect::Limiter { ceiling_db: v, .. }, "ceiling_db")
         | (Effect::Limiter { release_ms: v, .. }, "release_ms")
+        | (Effect::Limiter { gain_db: v, .. }, "gain_db")
         | (Effect::Bitcrusher { bits: v, .. }, "bits")
         | (Effect::Bitcrusher { downsample: v, .. }, "downsample")
         | (Effect::Bitcrusher { mix: v, .. }, "mix") => v,

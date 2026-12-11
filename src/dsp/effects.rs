@@ -230,8 +230,10 @@ impl FxUnit {
                 *phase = (*phase + std::f32::consts::TAU * rate / sr) % std::f32::consts::TAU;
                 (l * (1.0 - mix) + wl * mix, r * (1.0 - mix) + wr * mix)
             }
-            (Effect::Limiter { ceiling_db, release_ms }, State::Limiter { gain }) => {
+            (Effect::Limiter { ceiling_db, release_ms, gain_db }, State::Limiter { gain }) => {
                 let c = db_to_lin(*ceiling_db);
+                let g = db_to_lin(*gain_db);
+                let (l, r) = (l * g, r * g);
                 let peak = l.abs().max(r.abs());
                 let target = if peak > c { c / peak } else { 1.0 };
                 // Instant attack (never over the ceiling), exponential release back to unity.
@@ -270,7 +272,7 @@ mod tests {
             Effect::Filter { mode: FilterMode::HighPass, cutoff: 800.0, resonance: 0.5 },
             Effect::Filter { mode: FilterMode::BandPass, cutoff: 800.0, resonance: 0.5 },
             Effect::Chorus { rate: 5.0, depth: 1.0, mix: 1.0 },
-            Effect::Limiter { ceiling_db: -12.0, release_ms: 50.0 },
+            Effect::Limiter { ceiling_db: -12.0, release_ms: 50.0, gain_db: 0.0 },
             Effect::Bitcrusher { bits: 2.0, downsample: 32.0, mix: 1.0 },
         ]
     }
@@ -280,8 +282,19 @@ mod tests {
     }
 
     #[test]
+    fn limiter_gain_makes_a_quiet_mix_louder_under_the_ceiling() {
+        let mut fx = FxUnit::new(&Effect::Limiter { ceiling_db: -1.0, release_ms: 50.0, gain_db: 6.0 }, SR, 120.0);
+        let c = db_to_lin(-1.0);
+        let out: Vec<f32> = (0..44100).map(|i| fx.process(sine(i) * 0.25, sine(i) * 0.25).0).collect();
+        let peak = out.iter().fold(0f32, |m, v| m.max(v.abs()));
+        assert!((peak - 0.25 * db_to_lin(6.0)).abs() < 0.01, "6 dB más fuerte: {peak}");
+        let loud: Vec<f32> = (0..44100).map(|i| fx.process(sine(i) * 0.8, sine(i) * 0.8).0).collect();
+        assert!(loud.iter().all(|v| v.abs() <= c + 1e-4), "nunca pasa del techo");
+    }
+
+    #[test]
     fn limiter_holds_the_ceiling() {
-        let mut fx = FxUnit::new(&Effect::Limiter { ceiling_db: -6.0, release_ms: 50.0 }, SR, 120.0);
+        let mut fx = FxUnit::new(&Effect::Limiter { ceiling_db: -6.0, release_ms: 50.0, gain_db: 0.0 }, SR, 120.0);
         let c = db_to_lin(-6.0);
         for i in 0..44100 {
             let (l, r) = fx.process(sine(i) * 2.0, sine(i) * 2.0);

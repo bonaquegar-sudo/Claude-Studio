@@ -17,7 +17,7 @@ pub fn effect_defaults() -> Vec<(&'static str, Effect)> {
         ("Distorsión", Effect::Distortion { drive: 0.4, mix: 0.6 }),
         ("Filtro", Effect::Filter { mode: FilterMode::LowPass, cutoff: 2000.0, resonance: 0.2 }),
         ("Chorus", Effect::Chorus { rate: 0.8, depth: 0.5, mix: 0.4 }),
-        ("Limitador", Effect::Limiter { ceiling_db: -1.0, release_ms: 80.0 }),
+        ("Limitador", Effect::Limiter { ceiling_db: -1.0, release_ms: 80.0, gain_db: 0.0 }),
         ("Bitcrusher", Effect::Bitcrusher { bits: 8.0, downsample: 4.0, mix: 0.5 }),
     ]
 }
@@ -80,7 +80,8 @@ fn effect_ui(ui: &mut egui::Ui, e: &mut Effect) -> (Option<egui::Response>, bool
             k(ui, depth, 0.0..=1.0, 0.5, "Profund.");
             k(ui, mix, 0.0..=1.0, 0.4, "Mezcla");
         }
-        Effect::Limiter { ceiling_db, release_ms } => {
+        Effect::Limiter { ceiling_db, release_ms, gain_db } => {
+            k(ui, gain_db, 0.0..=24.0, 0.0, "Ganancia dB");
             k(ui, ceiling_db, -24.0..=0.0, -1.0, "Techo dB");
             k(ui, release_ms, 1.0..=1000.0, 80.0, "Release");
         }

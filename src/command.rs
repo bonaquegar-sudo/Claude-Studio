@@ -163,8 +163,9 @@ fn check_effect(e: &Effect) -> Result<(), String> {
             range("depth", depth, 0.0, 1.0)?;
             range("mix", mix, 0.0, 1.0)?;
         }
-        Effect::Limiter { ceiling_db, release_ms } => {
+        Effect::Limiter { ceiling_db, release_ms, gain_db } => {
             range("ceiling_db", ceiling_db, -24.0, 0.0)?;
+            range("gain_db", gain_db, 0.0, 24.0)?;
             range("release_ms", release_ms, 1.0, 1000.0)?;
         }
         Effect::Bitcrusher { bits, downsample, mix } => {
