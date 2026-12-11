@@ -68,7 +68,8 @@ Son instrumentos multisample `.sfz`: cárgalos con `add_channel` y `{"type":"sam
 | Piano eléctrico FM (CC0) | Rhodes/DX, R&B, neo soul, lo-fi | https://github.com/freepats/fm-piano1/releases/download/2019-09-16/FM-Piano1-SFZ+FLAC-20190916.7z |
 | Bajo eléctrico con dedos (CC0) | Bajo de boom bap, funk, R&B (notas 26–50) | https://github.com/freepats/electric-bass-YR/releases/download/2019-09-30/FingerBassYR-SFZ+FLAC-20190930.7z |
 | Batería acústica Muldjord (CC-BY 4.0: cítala en `herramientas/LEEME.md`) | Golpes sueltos de bombo, caja, hi-hats, platos, toms | https://github.com/freepats/muldjordkit/releases/download/2020-10-18/MuldjordKit-SFZ+FLAC-20201018.7z |
-| Otros (cuerdas, vientos, órganos, guitarras…) | Lo que pida el tema | Busca en https://freepats.zenvoid.org/ (mira la licencia de cada uno) |
+| **Orquesta VSCO 2 (CC0)**: secciones de cuerda (spiccato, pizzicato, trémolo, sostenidas), violín solo, chelo, contrabajo, flauta, oboe, clarinete, arpa, glockenspiel, marimba, timbales | Stabs de cuerda y flauta de drill/trap, cuerdas de película, pizzicato, campanas | `python .claude/skills/estudio-beats/vsco.py samples "<carpeta>"…`: los baja y crea el `.sfz` (carpetas y usos en `referencia-drill-uk.md`) |
+| Otros (vientos, órganos, guitarras…) | Lo que pida el tema | Busca en https://freepats.zenvoid.org/ (mira la licencia de cada uno) |
 
 **Batería Muldjord**: no cargues su `.sfz` entero (son 160 MB y tarda en cargar). Extrae solo las carpetas que vas a usar (`C:\Windows\System32\tar.exe -xf MuldjordKit...7z "*/samples/KdrumL/*" "*/samples/Snare1/*" "*/samples/HihatClosed/*"`). Luego usa **un archivo por canal** como sampler, igual que en una MPC. Carpetas: `KdrumL`/`KdrumR` (bombo), `Snare1`/`Snare2` (caja), `SnareRest1/2` (golpe en el aro, para ghosts), `HihatClosed`, `HihatOpen`, `RideL`/`RideR`, `RideLBell`, `CrashL`/`CrashR`, `China`, `Tom1`…`Tom4`. El número del archivo sube con la fuerza del golpe: números altos para los golpes principales y bajos para notas fantasma. Para que la caja no suene a metralleta, usa dos archivos parecidos en dos canales y altérnalos.
 
@@ -149,10 +150,15 @@ Valores de partida, que luego ajustas:
 - **Piano y keys**: filtro `high_pass` a ~150–200 Hz (deja los graves al bajo y al kick) y EQ `high_db` -3 si suena a digital. Reverb con mix 0.15–0.25, chorus suave en el piano eléctrico, y un poco de pan (±0.2) si hay dos capas.
 - **Color "de disco viejo" sin ensuciar**: `low_pass` a 7–10 kHz en la armonía, saturación suave y algo de compresión. Eso da la calidez; el ruido no.
 - **Ruido de fondo: no.** Nada de capas de ruido continuas ("vinilo", siseo, hiss) y nada de bitcrusher como color por defecto: emborronan toda la mezcla y es lo primero que molesta al oído. El bitcrusher solo cuando el usuario pida un lo-fi sucio a propósito, y entonces en una sola pista, con bits 14 o más, downsample 1 y mix de 0.2 como mucho. El crackle de vinilo, solo si lo pide: chasquidos sueltos, no un ruido continuo.
-- **Master**: EQ casi plana, compresor suave (threshold -10, ratio 2), `limiter` con ceiling -1 al final.
+- **Master**: EQ casi plana, compresor suave (threshold -12, ratio 2, attack 30 ms) y al final `limiter` con ceiling -1 y **gain_db** para llegar al volumen de un tema publicado. Un beat flojo de volumen suena a demo aunque esté bien hecho. RMS del master en la parte más fuerte:
+  - trap, drill, reggaeton y house: −10 a −8 dB (gain_db 5–8);
+  - boom bap y R&B: −12 a −10 dB;
+  - lo-fi y jazz rap: −14 a −12 dB.
+
+  `analyze_mix` mide la canción entera: con intro y puente, el RMS total sale 1–2 dB por debajo del de la parte más fuerte.
 
 `analyze_mix` y comprueba:
-- pico del master entre -1,5 y -0,5 dB;
+- pico del master entre -1,5 y -0,5 dB, y el RMS del master en el objetivo del género (arriba);
 - kick y caja son lo más fuerte del bus de batería;
 - bajo y kick no se pisan (si el bajo tiene más RMS que el kick, bájalo);
 - ninguna pista a 0 dB.

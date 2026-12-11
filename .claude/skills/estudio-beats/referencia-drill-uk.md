@@ -2,6 +2,14 @@
 
 Esto es una base de drill UK escrita nota a nota. Úsala como **referencia de cómo suena el género**: copia la estructura, el groove y las reglas, y luego haz tu propia versión (otra tonalidad, otra melodía, otros detalles). No la entregues tal cual.
 
+**El listón**: tiene que sonar a un tipo beat que un rapero compraría, no a una demo. Lo que más separa lo uno de lo otro, por orden:
+1. **la melodía** (un gancho que se queda en la cabeza);
+2. **los sonidos** (instrumentos grabados de verdad, nunca el sinte interno como protagonista);
+3. **el volumen final** (un beat profesional suena fuerte y apretado);
+4. **el groove**.
+
+Si uno de los cuatro falla, el beat suena "a IA" aunque los demás estén bien.
+
 ## Qué hace que suene a drill (y no a "trap genérico de IA")
 
 1. **Medio tiempo a 140–146 BPM**: la caja cae **una vez por compás** y no en el mismo sitio. En el compás 1 cae en el tiempo 3 y en el compás 2 en el tiempo 4. Ese retraso es "el tirón" del drill. Nunca hagas caja en 2 y 4.
@@ -30,17 +38,34 @@ Esto es una base de drill UK escrita nota a nota. Úsala como **referencia de c�
   - Es **mono**: suena mientras dure la nota.
   - Si una nota empieza antes de que acabe la anterior, desliza hasta ella.
   - Saturación en su pista para que se oiga en móviles: `distortion` drive 0.35, mix 0.35.
-- **Melodía**:
-  - piano Upright KW o Piano FB (FreePats, ver el skill), una octava arriba y con `low_pass` ~6 kHz;
-  - o un pad/cuerdas oscuras con el sinte interno (attack lento, `low_pass`);
-  - o campanas FM con Dexed.
-  - Mejor dos capas que se contestan que una sola tocándolo todo.
+- **Melodía y armonía: orquesta grabada de verdad** (VSCO 2 Community Edition, CC0, de Versilian Studios). Es el sonido de cuerdas, flautas y campanas del drill. El script `vsco.py` (en la carpeta de este skill) baja los instrumentos que elijas y les crea su `.sfz`, que ya toca la nota correcta:
+  ```
+  python .claude/skills/estudio-beats/vsco.py samples "Strings/Violin Section/Spic" "Strings/Cello Section/spic" "Strings/Violin Section/Trem" "Woodwinds/Flute/susvib" "Percussion/Glock"
+  ```
+  Escribe la ruta de cada `.sfz`: cárgala con `add_channel` y `{"type":"sampler","path":...}`. Tarda unos 10 s por instrumento.
+
+  | Carpeta | Para qué en drill | Rango útil (keys) |
+  |---|---|---|
+  | `Strings/Violin Section/Spic` | **stabs de cuerda** cortos y agresivos, el sonido más típico | 55–96 |
+  | `Strings/Violin Section/Pizz`, `Strings/Viola Section/pizz` | pizzicato oscuro para melodías saltarinas | 55–90 |
+  | `Strings/Cello Section/spic`, `Strings/Cello Section/pizzT` | los mismos stabs una octava abajo, da cuerpo | 36–72 |
+  | `Strings/Violin Section/Trem`, `Strings/Violin Section/susVib`, `Strings/Cello Section/susvib` | colchón de cuerdas largo, tensión de película | 36–90 |
+  | `Strings/Solo Violin/Arco Vib` | violín solo, melodía triste y expresiva | 55–100 |
+  | `Woodwinds/Flute/susvib`, `Woodwinds/Flute/stac` | **flauta de drill** (melodía principal muy usada) | 60–96 |
+  | `Strings/Harp` | arpegios en intro y puentes | 24–100 |
+  | `Percussion/Glock` | campana que dobla la melodía una octava arriba, muy baja | 67–108 |
+
+  Combinaciones que funcionan:
+  - stabs de violín y chelo + flauta de melodía + trémolo de colchón;
+  - o piano (FreePats) de melodía + pizzicato contestando + trémolo.
+
+  El sinte interno no sirve como protagonista: úsalo solo para barridos o efectos.
 
 ## La referencia, nota a nota
 
 142 BPM, Fa menor. Ticks: 96 por negra, 1/16 = 24, compás = 384. "v" = velocity.
 
-Bloque de **2 compases** (0–767) que se repite. Variación obligatoria en los compases 4 y 8 (abajo).
+La batería es un bloque de **2 compases** (0–767) que se repite. La melodía y el 808 son un bloque de **4 compases** (0–1535). Variación obligatoria en los compases 4 y 8 (abajo).
 
 **Kick** (key 60): 0 v1.0 · 336 v0.9 · 384 v1.0 · 456 v0.85 · 528 v0.9 · 720 v0.9
 
@@ -55,7 +80,7 @@ Bloque de **2 compases** (0–767) que se repite. Variación obligatoria en los 
 
 **Hat abierto** (len 48): 600 v0.5, solo cada 4 compases.
 
-**808** (keys reales: F1 = 29, Ab1 = 32, C2 = 36, Eb2 = 39, F2 = 41):
+**808**, compases 1 y 2 (keys reales: F1 = 29, Ab1 = 32, C2 = 36, Db2 = 37, G2 = 43, F2 = 41):
 
 | start | len | key | qué hace |
 |---|---|---|---|
@@ -67,20 +92,74 @@ Bloque de **2 compases** (0–767) que se repite. Variación obligatoria en los 
 | 680 | 64 | 41 (F2) | **empieza antes de que acabe C2: slide hacia arriba**, llega con la caja del 672 |
 | 720 | 48 | 29 (F1) | **empieza antes de que acabe F2 (744): slide de vuelta a la tónica** |
 
-Repetición (768–1535): igual hasta el 528, pero el 808 baja en vez de subir: 528 len 150 key 39 (Eb2) y 640 len 120 key 34 (Bb1). Así **desliza hacia abajo**.
+Compases 3 y 4 (768–1535): el 808 sigue la armonía (Db y C), así que **no copies los compases 1–2**:
 
-**Acordes** (1 por compás, medio tiempo): Fm – Dbmaj7 – Bbm – C (la V mayor de la menor armónica, muy de drill). Notas en el registro medio (Fm = 53 56 60, Db = 49 53 56 60, Bbm = 46 49 53, C = 48 52 55). Pad o cuerdas muy bajas de volumen, con attack lento.
+| start | len | key | qué hace |
+|---|---|---|---|
+| 768 | 324 | 37 (Db2) | raíz de Db |
+| 1104 | 40 | 37 | golpe con el kick |
+| 1152 | 120 | 36 (C2) | raíz de C |
+| 1248 | 96 | 43 (G2) | **slide hacia arriba** a la 5ª |
+| 1320 | 200 | 29 (F1) | **slide hacia abajo** a la tónica: vuelve al Fa antes del compás 1 |
 
-**Motivo** (piano o campanas, 4 compases, una octava arriba):
-- compás 1: 0 C5(72) len 72 · 96 Db5(73) len 48 · 144 C5 len 48 · 192 Ab4(68) len 144
-- compás 2: 0 G4(67) len 96 · 144 Ab4 len 48 · 192 F4(65) len 192, y **hueco** hasta el final
-- compás 3: igual que el 1, pero acabando en Bb4(70)
-- compás 4: 0 C5 len 96 · 192 E4(64), **la sensible, la nota más fría**, len 192
+El slide del final de la frase (C → G → F) es lo que hace que el loop "caiga" otra vez en el 1 con fuerza.
 
-Velocidades entre 0.55 y 0.8. Suelta o adelanta alguna nota 3–6 ticks para que no suene a máquina.
+### La parte melódica: 4 capas, cada una con su función
 
-**Contramelodía** (opcional, en el estribillo): pizzicato o campana con notas sueltas en los huecos del motivo (Ab5, G5, F5), muy seca.
+Armonía de 4 compases: **Fm – Fm – Db – C**. La C mayor es la V de la menor armónica, con el Mi natural, la nota más fría y la más de drill.
 
+**1. Stabs de cuerda** (Violin Section Spic, y Cello Section spic una octava abajo, en canales distintos)
+- Acordes cortos (len 40–60) con **el mismo ritmo 3-3-2 que los hats**: 0, 72, 144, 192, 264, 336 en cada compás.
+- Es el motor rítmico de la melodía.
+- Voces:
+
+  | Acorde | Violines | Chelos |
+  |---|---|---|
+  | Fm | 65 68 72 | 41 53 |
+  | Db | 65 68 73 | 37 49 |
+  | C | 64 67 72 | 36 48 |
+
+- Velocidades 0.85 en el 0 y el 192, y 0.6 en el resto.
+- Suenan en el estribillo. En las estrofas, solo en los compases 3–4 de cada 4 (deja sitio a la voz).
+
+**2. Gancho** (flauta `Woodwinds/Flute/susvib`, o piano). Es la melodía que se recuerda.
+- compás 1: 0 C5(72) len 60 · 72 C5 len 60 · 144 Db5(73) len 40 · 192 C5 len 60 · 264 Ab4(68) len 100
+- compás 2: 0 G4(67) len 130 · 144 Ab4 len 40 · 192 Bb4(70) len 60 · 264 Ab4 len 40 · 312 G4 len 70
+- compás 3: igual que el 1
+- compás 4: 0 G4 len 60 · 72 F4(65) len 60 · 144 **E4(64) len 230**: la sensible, sola, sin resolver. Resuelve en el Fa del compás siguiente.
+
+Fíjate en cómo está hecho:
+- el ritmo es el 3-3-2 de los hats;
+- la frase de los compases 1–2 **pregunta** (acaba en Sol) y la de 3–4 **contesta** (acaba en Mi, con tensión);
+- se mueve casi por grados y no pasa de una 6ª de registro;
+- el Reb (2ª bemol de Do) y el Mi le dan el color oscuro.
+
+**3. Colchón** (Violin Section Trem o susVib, y Cello susvib)
+- Acordes largos de 1 compás, muy bajos (volumen de canal 0.3–0.4).
+- Entra en el estribillo y en el puente; en la intro, solo los chelos.
+
+**4. Brillo** (Glock)
+- Dobla el gancho **una octava arriba**, solo en los estribillos, a volumen 0.25–0.3.
+- Es lo que hace que el estribillo "abra".
+
+**Intro y puente**: el arpa toca el acorde arpegiado en semicorcheas de tresillo (pasos de 16 ticks), subiendo, y el gancho entra con el filtro cerrado.
+
+## Cómo escribir un gancho con esencia (no copies el de arriba: escribe el tuyo)
+
+1. **Empieza por la melodía**, no por la batería. Si el gancho no engancha tocado solo, la batería no lo va a salvar.
+2. **El ritmo antes que las notas**: elige un ritmo de 2 compases con síncopa (3-3-2, notas que empiezan en semicorcheas impares) y repítelo. Un gancho es un ritmo reconocible con 3–5 alturas distintas.
+3. **Pregunta y respuesta**: los compases 1–2 acaban en una nota inestable (5ª, 2ª, 7ª) y los 3–4 cambian solo el final.
+4. **Notas de color**: 2ª bemol, 6ª menor, sensible (menor armónica). Una por frase, en sitio fuerte y larga, es lo que da miedo y tristeza.
+5. **Deja aire**: al menos un tiempo de silencio cada 2 compases, para la voz del rapero.
+6. **Escribe 3 ganchos distintos** en `herramientas/` antes de elegir. Para cada uno, comprueba:
+   - el ritmo se repite y es reconocible;
+   - el registro no pasa de una 10ª;
+   - hay al menos una nota de color;
+   - deja silencio;
+   - se podría tararear.
+
+   Quédate el que cumpla más y explica por qué en la entrega.
+7. **Capas que se contestan**, no capas que tocan lo mismo: los stabs marcan el ritmo, el gancho canta, el colchón da la armonía y el glock solo brilla en el estribillo.
 ## Arreglo (unos 2:30 a 142 BPM, unos 88 compases)
 
 | Compases | Sección | Qué suena |
@@ -103,10 +182,16 @@ Antes de cada estribillo, en la última mitad del compás anterior, para el kick
 | Kick | ~0.8 | corto, encima del 808 |
 | Caja + clap | ~0.75 | reverb corta (room) al 10–15 % |
 | Hats | 0.45–0.55 | `high_pass` 300 Hz, pan ligeramente a un lado |
-| Melodía | 0.5–0.6 | `low_pass` 6–8 kHz, reverb grande y oscura (Dragonfly Hall) al 20–30 % |
-| Pad | 0.3 | `low_pass` 3–4 kHz, por debajo de todo |
+| Stabs de cuerda | 0.55–0.65 | `high_pass` 150 Hz (violines) / 60 Hz (chelos), reverb de sala al 15 % |
+| Gancho (flauta o piano) | 0.6–0.7, lo más presente después de la batería | reverb grande y oscura (Dragonfly Hall) al 20–30 %, delay de 3/4 de tiempo al 15 % |
+| Colchón | 0.3–0.4 | `high_pass` 200 Hz, `low_pass` 5 kHz, reverb al 35 % |
+| Glock | 0.25–0.3 | reverb al 30 % |
 
-Master: compresor suave y limitador, con picos a −1 dB.
+**Master (volumen profesional)**:
+- `compressor` threshold −12, ratio 2, attack 30 ms, release 150 ms;
+- después `limiter` ceiling_db −1, release_ms 80 y **gain_db 5–8**.
+
+Sube gain_db hasta que `analyze_mix` dé un **RMS del master entre −10 y −8 dB en el estribillo** (es el volumen de un drill publicado) con el pico en −1 dB. Si el 808 se ensucia al subir, baja el volumen del 808 o su distortion antes que el gain_db.
 
 Comprueba con `analyze_audio`:
 - el 808 y el kick dominan los graves (la tónica del 808 por debajo de 60 Hz);

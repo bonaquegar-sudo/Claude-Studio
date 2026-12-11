@@ -416,6 +416,20 @@ mod tests {
             let inst = Instrument::Sampler { path: f.into(), root_key: 60 };
             let sounding = (24..96).step_by(6).filter(|k| Voice::new(&inst, *k, 0.8, SR, &cache).is_some_and(|mut v| run(&mut v, 0.1).iter().any(|s| s.abs() > 0.01))).count();
             println!("{f}: {sounding}/12 notas suenan, cargado en {:?}", t.elapsed());
+            // Altura real de A3, A4 y A5 (autocorrelación entre 0.1 s y 0.3 s): debe dar 220, 440 y 880 Hz.
+            for key in [57u8, 69, 81] {
+                let Some(mut v) = Voice::new(&inst, key, 0.8, SR, &cache) else { continue };
+                let x = run(&mut v, 0.3);
+                let w = &x[(0.1 * SR) as usize..];
+                let n = w.len() / 2;
+                let lag = (SR as usize / 2000..SR as usize / 60).max_by(|a, b| {
+                    let c = |l: &usize| (0..n).map(|i| w[i] * w[i + l]).sum::<f32>();
+                    c(a).total_cmp(&c(b))
+                });
+                if let Some(l) = lag {
+                    println!("  key {key}: {:.0} Hz", SR / l as f32);
+                }
+            }
             assert!(sounding > 0);
         }
     }
