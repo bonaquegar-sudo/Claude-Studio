@@ -21,7 +21,7 @@ Lo que delata a una base hecha por máquina, y lo que harías tú en su lugar:
 | Todo suena a la vez, desde el principio | **Arreglo que cuenta algo**: intro, entradas escalonadas, pausas, un drop, un final. El silencio también es un instrumento. |
 | Muchas capas por si acaso | **Menos es más**: 4–6 elementos bien elegidos. Si algo no aporta, fuera. |
 | Acordes en bloque, todas las notas juntas | **Voicings**: séptimas, novenas, inversiones, voice leading; el bajo lleva la raíz, el piano no. |
-| Mezcla plana, todo al mismo volumen | **Mezcla con intención**: kick y caja delante, cada cosa en su frecuencia, color (saturación, cinta, vinilo). |
+| Mezcla plana, todo al mismo volumen | **Mezcla con intención**: kick y caja delante, cada cosa en su frecuencia, color con saturación y filtros, **sin ruido de fondo**. |
 
 ## Flujo de trabajo (siempre en este orden)
 
@@ -72,7 +72,7 @@ Son instrumentos multisample `.sfz`: cárgalos con `add_channel` y `{"type":"sam
 
 **Batería Muldjord**: no cargues su `.sfz` entero (son 160 MB y tarda en cargar). Extrae solo las carpetas que vas a usar (`C:\Windows\System32\tar.exe -xf MuldjordKit...7z "*/samples/KdrumL/*" "*/samples/Snare1/*" "*/samples/HihatClosed/*"`). Luego usa **un archivo por canal** como sampler, igual que en una MPC. Carpetas: `KdrumL`/`KdrumR` (bombo), `Snare1`/`Snare2` (caja), `SnareRest1/2` (golpe en el aro, para ghosts), `HihatClosed`, `HihatOpen`, `RideL`/`RideR`, `RideLBell`, `CrashL`/`CrashR`, `China`, `Tom1`…`Tom4`. El número del archivo sube con la fuerza del golpe: números altos para los golpes principales y bajos para notas fantasma. Para que la caja no suene a metralleta, usa dos archivos parecidos en dos canales y altérnalos.
 
-**Truco de productor**: una batería acústica se vuelve "de disco sampleado" con bitcrusher suave (12 bits, downsample 2), compresión fuerte y el kick bajado de tono (`root_key` 62–64 y tocado en key 60).
+**Truco de productor**: una batería acústica se vuelve "de disco sampleado" con compresión fuerte, saturación suave (distortion drive 0.2, mix 0.2), un `low_pass` a 9–11 kHz y el kick bajado de tono (`root_key` 62–64 y tocado en key 60).
 
 ### Plugins VST3 gratuitos (zip portátil, se usan desde `plugins/`)
 
@@ -88,8 +88,8 @@ Busca otros si los necesitas: siempre de la web oficial o del GitHub del autor, 
 
 ### Cuándo usar lo interno
 - `bass808`, `Sub`: subgraves de trap y drill.
-- Sintes internos: pads oscuros, texturas, ruido de vinilo (synth con `osc1: noise`, filtro `high_pass` a ~3000 Hz y volumen muy bajo) y efectos de transición.
-- Si necesitas algo que no existe (crackle de vinilo realista, trocear un audio, un groove humanizado complejo), **créalo** con un script en `herramientas/` (ver `CLAUDE.md`).
+- Sintes internos: pads oscuros, texturas y efectos de transición (un barrido de ruido que dura un compás antes de un estribillo, no una capa de fondo).
+- Si necesitas algo que no existe (crackle de vinilo realista si el usuario lo pide, trocear un audio, un groove humanizado complejo), **créalo** con un script en `herramientas/` (ver `CLAUDE.md`).
 
 ## Groove: que suene humano
 
@@ -144,10 +144,11 @@ Valores de partida, que luego ajustas:
 
 - **Kick**: EQ `low_db` +3, `mid_db` -3. Compresor con threshold -18, ratio 4, attack 10 ms y release 80 ms.
 - **Caja**: EQ `mid_db` +2, `high_db` +2, y una reverb corta solo en la caja (size 0.3, mix 0.15).
-- **Bus de batería** (si comparten pista): compresor más fuerte (threshold -20, ratio 4) y distorsión suave (drive 0.2, mix 0.25) para que pegue. Para el sonido de sampler vintage, bitcrusher con bits 12, downsample 2 y mix 0.5.
+- **Bus de batería** (si comparten pista): compresor más fuerte (threshold -20, ratio 4) y distorsión suave (drive 0.2, mix 0.25) para que pegue.
 - **Bajo**: filtro `low_pass` a ~2000 Hz y compresor con ratio 3. En mono: pan 0.
 - **Piano y keys**: filtro `high_pass` a ~150–200 Hz (deja los graves al bajo y al kick) y EQ `high_db` -3 si suena a digital. Reverb con mix 0.15–0.25, chorus suave en el piano eléctrico, y un poco de pan (±0.2) si hay dos capas.
-- **Lo-fi / vinilo**: en la armonía o en el master, `low_pass` a 6–9 kHz, bitcrusher suave y una textura de ruido muy baja.
+- **Color "de disco viejo" sin ensuciar**: `low_pass` a 7–10 kHz en la armonía, saturación suave y algo de compresión. Eso da la calidez; el ruido no.
+- **Ruido de fondo: no.** Nada de capas de ruido continuas ("vinilo", siseo, hiss) y nada de bitcrusher como color por defecto: emborronan toda la mezcla y es lo primero que molesta al oído. El bitcrusher solo cuando el usuario pida un lo-fi sucio a propósito, y entonces en una sola pista, con bits 14 o más, downsample 1 y mix de 0.2 como mucho. El crackle de vinilo, solo si lo pide: chasquidos sueltos, no un ruido continuo.
 - **Master**: EQ casi plana, compresor suave (threshold -10, ratio 2), `limiter` con ceiling -1 al final.
 
 `analyze_mix` y comprueba:
@@ -167,7 +168,8 @@ Responde con honestidad. Si alguna respuesta es "no", arréglalo antes de entreg
 5. ¿Los acordes tienen voicings (no tríadas en bloque en la misma posición)?
 6. ¿La mezcla deja hueco para una voz en el registro medio?
 7. ¿Master entre -1,5 y -0,5 dB de pico, sin saturar?
-8. ¿Tiene ese detalle con carácter que prometiste en la nota de productor?
+8. ¿Está limpio? En las partes tranquilas (la intro, la pausa) no debe oírse siseo ni granulado: si hay vinilo, ruido o bitcrusher sin que el usuario lo haya pedido, quítalos.
+9. ¿Tiene ese detalle con carácter que prometiste en la nota de productor?
 
 ## Unidades (las de `apply`)
 
@@ -182,16 +184,16 @@ Responde con honestidad. Si alguna respuesta es "no", arréglalo antes de entreg
 Pasos de 0 a 15 (1/16). "K" kick, "S" snare/clap, "H" hat cerrado, "O" hat abierto. Son puntos de partida: humaniza y varía siempre.
 
 ### Boom bap (84–95 BPM, swing marcado)
-- **Sonido**: batería acústica sampleada y ensuciada (bitcrusher, compresión), piano viejo (Piano FB) o piano eléctrico, contrabajo o bajo con dedos.
+- **Sonido**: batería acústica sampleada con pegada (compresión y saturación), piano viejo (Piano FB) o piano eléctrico, contrabajo o bajo con dedos.
 - K: 0, 10 (a veces 7 u 8+3) · S: 4, 12, tarde 3–5 ticks · H: corcheas con swing, fuerte/débil · ghosts de caja en 7, 9 y 15.
-- Piano en loop de 2–4 compases con acordes de 7ª/9ª menores, tratado como si fuera un sample: high_pass, low_pass a ~7 kHz, bitcrusher suave. Stabs cortos que contestan a la caja.
+- Piano en loop de 2–4 compases con acordes de 7ª/9ª menores, tratado como si fuera un sample: high_pass y low_pass a 7–9 kHz. Stabs cortos que contestan a la caja.
 - Bajo siguiendo al kick, largo, con una nota de paso al final del compás.
 - Arreglo: intro filtrada, estrofas de 16, estribillo con un elemento extra, corte de batería antes de cada estribillo.
 
 ### Jazz rap / Lo-fi (70–90 BPM, swing 0.4–0.6)
 - Batería como la del boom bap pero más suave (caja 0.6–0.7, hats 0.4–0.7) y ride en lugar de hats en alguna sección.
 - Piano vertical o eléctrico con acordes extendidos (maj7, m9, 13): Dm9 – G13 – Cmaj9. Contrabajo caminando.
-- Low pass de 5–7 kHz en el master, ruido de vinilo y chorus muy suave en las keys.
+- Low pass de 6–9 kHz en las keys y chorus muy suave. Ruido de vinilo solo si el usuario lo pide.
 
 ### Trap (130–150 BPM a medio tiempo, sin swing)
 - K: 0, 7, 10 (varía por compás) · clap: 8 · H: semicorcheas con redobles de 1/32 (notas len 12) y tresillos al final de frase · O: 14.
