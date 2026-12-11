@@ -205,7 +205,7 @@ impl Voice {
                 Voice::Drum(drums::DrumVoice::new(*kind, *tune, *decay, key, velocity, sr))
             }
             Instrument::Sampler { path, root_key } => {
-                Voice::Sample(sampler::SampleVoice::new(samples.get(path)?, *root_key, key, velocity, sr))
+                Voice::Sample(samples.voice(path, *root_key, key, velocity, sr)?)
             }
             Instrument::Plugin { .. } => Voice::Midi(MidiVoice { key, velocity, stage: 0 }),
         })
@@ -213,7 +213,8 @@ impl Voice {
     pub fn note_off(&mut self) {
         match self {
             Voice::Synth(v) => v.note_off(),
-            Voice::Drum(_) | Voice::Sample(_) => {}
+            Voice::Sample(v) => v.note_off(),
+            Voice::Drum(_) => {}
             Voice::Midi(m) => m.stage = if m.stage == 0 { 3 } else { m.stage.max(2) },
         }
     }
@@ -326,5 +327,72 @@ mod tests {
         assert!((db_to_lin(-6.0) - 0.501).abs() < 0.01);
         assert!((lin_to_db(1.0)).abs() < 1e-6);
         assert!((midi_to_hz(69.0) - 440.0).abs() < 1e-3);
+    }
+
+    /// A two-zone SFZ on disk: a low tone (A2, 110 Hz) below C4 and a high one (A4, 440 Hz) from C4 up;
+    /// the high zone has a soft layer (vel 1–64, quiet) and a loud one.
+    fn sfz_kit() -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let dir = std::env::temp_dir().join(format!("estudio-sfz-{}-{}", std::process::id(), N.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+        std::fs::create_dir_all(dir.join("s")).unwrap();
+        let tone = |name: &str, hz: f32, amp: f32| {
+            let spec = hound::WavSpec { channels: 1, sample_rate: 44100, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+            let mut w = hound::WavWriter::create(dir.join("s").join(name), spec).unwrap();
+            for i in 0..44100 * 2 {
+                w.write_sample(((i as f32 * hz * std::f32::consts::TAU / 44100.0).sin() * amp * 32767.0) as i16).unwrap();
+            }
+        };
+        tone("low.wav", 110.0, 0.8);
+        tone("soft.wav", 440.0, 0.1);
+        tone("loud.wav", 440.0, 0.8);
+        std::fs::write(dir.join("kit.sfz"), "// prueba\n<global> ampeg_release=0.05\n<group>\n<region> lokey=0 hikey=59 pitch_keycenter=45 sample=s/low.wav\n<group> lokey=60 hikey=127 pitch_keycenter=69\n<region> lovel=1 hivel=64 sample=s/soft.wav\n<region> lovel=65 hivel=127\n sample=s/loud.wav\n").unwrap();
+        dir.join("kit.sfz")
+    }
+
+    fn hz(out: &[f32], secs: f32) -> f32 {
+        out.windows(2).filter(|w| w[0] < 0.0 && w[1] >= 0.0).count() as f32 / secs
+    }
+
+    #[test]
+    fn sfz_picks_the_zone_for_each_key_and_velocity() {
+        let path = sfz_kit();
+        let mut cache = SampleCache::default();
+        cache.ensure(&path).unwrap();
+        let inst = Instrument::Sampler { path, root_key: 60 };
+        let low = run(&mut Voice::new(&inst, 45, 1.0, SR, &cache).unwrap(), 0.5);
+        assert!((hz(&low, 0.5) - 110.0).abs() < 4.0, "zona grave: {}", hz(&low, 0.5));
+        let up = run(&mut Voice::new(&inst, 81, 1.0, SR, &cache).unwrap(), 0.5);
+        assert!((hz(&up, 0.5) - 880.0).abs() < 18.0, "zona aguda una octava arriba: {}", hz(&up, 0.5));
+        let peak = |x: &[f32]| x.iter().fold(0f32, |m, s| m.max(s.abs()));
+        let soft = run(&mut Voice::new(&inst, 69, 0.3, SR, &cache).unwrap(), 0.2);
+        let loud = run(&mut Voice::new(&inst, 69, 0.9, SR, &cache).unwrap(), 0.2);
+        assert!(peak(&loud) > peak(&soft) * 2.5, "capas de velocidad: {} vs {}", peak(&soft), peak(&loud));
+    }
+
+    #[test]
+    fn sfz_notes_stop_when_released() {
+        let path = sfz_kit();
+        let mut cache = SampleCache::default();
+        cache.ensure(&path).unwrap();
+        let mut v = Voice::new(&Instrument::Sampler { path, root_key: 60 }, 69, 1.0, SR, &cache).unwrap();
+        run(&mut v, 0.2);
+        v.note_off();
+        let tail = run(&mut v, 0.3);
+        assert!(tail[tail.len() / 2..].iter().all(|s| s.abs() < 0.01), "sigue sonando tras soltar la nota");
+    }
+
+    /// ESTUDIO_TEST_SFZ=<a.sfz;b.sfz>: real libraries load and every one sounds across its range.
+    #[test]
+    #[ignore]
+    fn real_sfz_libraries_play() {
+        for f in std::env::var("ESTUDIO_TEST_SFZ").unwrap().split(';') {
+            let mut cache = SampleCache::default();
+            let t = std::time::Instant::now();
+            cache.ensure(Path::new(f)).unwrap();
+            let inst = Instrument::Sampler { path: f.into(), root_key: 60 };
+            let sounding = (24..96).step_by(6).filter(|k| Voice::new(&inst, *k, 0.8, SR, &cache).is_some_and(|mut v| run(&mut v, 0.1).iter().any(|s| s.abs() > 0.01))).count();
+            println!("{f}: {sounding}/12 notas suenan, cargado en {:?}", t.elapsed());
+            assert!(sounding > 0);
+        }
     }
 }

@@ -113,10 +113,14 @@ impl PluginPool {
                 slot.state = state.clone();
                 slot.params.clear(); // the state may have moved every knob: re-apply the project's values
             }
-            for (k, v) in params {
-                if slot.params.get(k) != Some(v) {
-                    let _ = pl.set_parameter(*k, *v);
-                }
+            let mut todo: Vec<(&u32, &f64)> = params.iter().filter(|(k, v)| slot.params.get(k) != Some(v)).collect();
+            if !todo.is_empty() {
+                // A preset change rewrites every knob: apply it first so the tweaks on top survive.
+                let progs: Vec<u32> = pl.get_parameters().unwrap_or_default().iter().filter(|q| q.flags & PROGRAM_CHANGE != 0).map(|q| q.id).collect();
+                todo.sort_by_key(|(k, _)| !progs.contains(k));
+            }
+            for (k, v) in todo {
+                let _ = pl.set_parameter(*k, *v);
             }
             slot.params = params.clone();
         }
@@ -167,6 +171,9 @@ impl PluginPool {
     }
 }
 
+/// VST3 `kIsProgramChange`: the parameter that picks a factory preset.
+pub const PROGRAM_CHANGE: u32 = 1 << 15;
+
 /// `.vst3` bundles under `dirs` (and the system VST3 folder).
 pub fn scan(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut all: Vec<PathBuf> = dirs.to_vec();
@@ -184,9 +191,11 @@ pub fn describe(pl: &Plugin) -> serde_json::Value {
         .unwrap_or_default()
         .into_iter()
         .filter(|p| !p.name.is_empty() && p.name != "-")
-        .map(|p| serde_json::json!({ "id": p.id, "name": p.name, "value": p.value, "display": pl.format_parameter(p.id, p.value).unwrap_or_default(), "steps": p.step_count }))
+        .map(|p| serde_json::json!({ "id": p.id, "name": p.name, "value": p.value, "display": pl.format_parameter(p.id, p.value).unwrap_or_default(), "steps": p.step_count, "preset": p.flags & PROGRAM_CHANGE != 0 }))
         .collect();
-    serde_json::json!({ "name": pl.info().name, "vendor": pl.info().vendor, "params": params })
+    // Factory presets: a plugin's program list, chosen through its program-change parameter.
+    let programs: Vec<String> = pl.get_units().unwrap_or_default().into_iter().flat_map(|u| u.programs).collect();
+    serde_json::json!({ "name": pl.info().name, "vendor": pl.info().vendor, "params": params, "programs": programs })
 }
 
 #[cfg(test)]
@@ -202,5 +211,35 @@ mod tests {
         assert_eq!(e.len(), 1, "{e:?}");
         assert!(pool.failed.contains_key(Path::new("C:/no/existe.vst3")));
         assert!(pool.get(p.channels[0].id).is_none());
+    }
+
+    /// ESTUDIO_TEST_VST3=<instrumento.vst3>: prints its presets and the parameter that picks them.
+    #[test]
+    #[ignore]
+    fn real_plugin_lists_presets() {
+        let pl = load(Path::new(&std::env::var("ESTUDIO_TEST_VST3").unwrap()), 44100.0).unwrap();
+        let d = describe(&pl);
+        println!("{}", d["programs"]);
+        for p in d["params"].as_array().unwrap().iter().filter(|p| p["steps"].as_i64().unwrap_or(0) > 2) {
+            println!("{p}");
+        }
+        assert!(!d["programs"].as_array().unwrap().is_empty());
+    }
+
+    /// ESTUDIO_TEST_VST3=<instrumento.vst3>: a preset plus a tweak on top keeps the tweak.
+    #[test]
+    #[ignore]
+    fn preset_is_applied_before_the_tweaks() {
+        let path = PathBuf::from(std::env::var("ESTUDIO_TEST_VST3").unwrap());
+        let probe = load(&path, 44100.0).unwrap();
+        let ps = probe.get_parameters().unwrap();
+        let prog = ps.iter().find(|q| q.flags & PROGRAM_CHANGE != 0).expect("sin parámetro de programa");
+        let tweak = ps.iter().filter(|q| q.id < prog.id && q.step_count == 0 && !q.is_read_only).nth(3).unwrap().id;
+        let mut p = Project::new_default();
+        p.channels[0].instrument = Instrument::Plugin { path, params: [(prog.id, 3.0 / prog.step_count as f64), (tweak, 0.77)].into(), state: None };
+        let mut pool = PluginPool::default();
+        assert!(pool.sync(&p, 44100.0).is_empty());
+        let v = pool.get(p.channels[0].id).unwrap().lock().unwrap().get_parameter(tweak).unwrap();
+        assert!((v - 0.77).abs() < 0.01, "el preset pisó el ajuste: {v}");
     }
 }

@@ -230,7 +230,7 @@ impl App {
                 ClipSource::Audio { path, .. } => Some(path.clone()),
                 _ => None,
             }))
-            .filter(|path| self.samples.get(path).is_none() && !self.failed_samples.contains(path))
+            .filter(|path| !self.samples.has(path) && !self.failed_samples.contains(path))
             .collect();
         let mut errors = vec![];
         if !paths.is_empty() {
