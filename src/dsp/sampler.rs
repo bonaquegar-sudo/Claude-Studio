@@ -3,8 +3,10 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 pub struct Sample {
-    /// Mono.
+    /// Mono mix (mid), what analysis and waveforms use.
     pub data: Vec<f32>,
+    /// Stereo: (L - R) / 2 per frame, so L = data + side and R = data - side. Empty for mono files.
+    pub side: Vec<f32>,
     pub sr: u32,
 }
 
@@ -74,7 +76,7 @@ pub fn decode_file(path: &Path) -> Result<Sample, String> {
     let mut dec = symphonia::default::get_codecs()
         .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| err(&e))?;
-    let (mut data, mut sr, mut buf) = (Vec::new(), 44100, Vec::<f32>::new());
+    let (mut data, mut side, mut sr, mut buf) = (Vec::new(), Vec::new(), 44100, Vec::<f32>::new());
     while let Ok(Some(packet)) = format.next_packet() {
         if packet.track_id != track_id {
             continue;
@@ -85,11 +87,17 @@ pub fn decode_file(path: &Path) -> Result<Sample, String> {
         buf.resize(ab.samples_interleaved(), 0.0);
         ab.copy_to_slice_interleaved(&mut buf);
         data.extend(buf.chunks(ch).map(|f| f.iter().sum::<f32>() / ch as f32));
+        if ch >= 2 {
+            side.extend(buf.chunks(ch).map(|f| (f[0] - f[1]) / 2.0));
+        }
     }
     if data.is_empty() {
         return Err(err(&"archivo vacío"));
     }
-    Ok(Sample { data, sr })
+    if side.len() != data.len() {
+        side.clear();
+    }
+    Ok(Sample { data, side, sr })
 }
 
 /// One zone of an `.sfz`: which keys, velocities and random range play `sample`.
@@ -240,22 +248,30 @@ impl SampleVoice {
         self.releasing = self.release.is_some();
     }
     pub fn next(&mut self) -> f32 {
+        let (l, r) = self.next_stereo();
+        (l + r) / 2.0
+    }
+    pub fn next_stereo(&mut self) -> (f32, f32) {
         if self.releasing {
             self.env -= self.release.unwrap_or(1.0);
             if self.env <= 0.0 {
                 self.pos = self.s.data.len() as f64;
-                return 0.0;
+                return (0.0, 0.0);
             }
         }
         let i = self.pos as usize;
         let d = &self.s.data;
         if i + 1 >= d.len() {
             self.pos = d.len() as f64;
-            return 0.0;
+            return (0.0, 0.0);
         }
         let f = (self.pos - i as f64) as f32;
         self.pos += self.rate;
-        (d[i] + (d[i + 1] - d[i]) * f) * self.gain * self.env
+        let lerp = |x: &[f32]| x[i] + (x[i + 1] - x[i]) * f;
+        let g = self.gain * self.env;
+        let mid = lerp(d) * g;
+        let side = if self.s.side.is_empty() { 0.0 } else { lerp(&self.s.side) * g };
+        (mid + side, mid - side)
     }
     pub fn done(&self) -> bool {
         self.pos as usize + 1 >= self.s.data.len()

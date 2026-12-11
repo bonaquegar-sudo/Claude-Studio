@@ -455,10 +455,11 @@ impl Renderer {
                         *k -= 1;
                     }
                 }
-                let mut s = v.voice.next();
+                let (mut sl, mut sr) = v.voice.next_stereo();
                 if v.fade != 0.0 {
                     v.gain = (v.gain + v.fade).clamp(0.0, 1.0);
-                    s *= v.gain;
+                    sl *= v.gain;
+                    sr *= v.gain;
                     if v.gain >= 1.0 {
                         v.fade = 0.0;
                     } else if v.gain <= 0.0 && v.fade < 0.0 {
@@ -467,8 +468,8 @@ impl Renderer {
                     }
                 }
                 if !mute {
-                    bus[0][i] += s * gl;
-                    bus[1][i] += s * gr;
+                    bus[0][i] += sl * gl;
+                    bus[1][i] += sr * gr;
                 }
             }
         }
@@ -730,12 +731,41 @@ mod tests {
         let pat = p.patterns[0].id;
         p.clips.push(Clip { id: 900, track: 0, start: 0, len: 64 * STEP, source: ClipSource::Pattern { pattern: pat } });
         let mut cache = SampleCache::default();
-        cache.insert(&path, Arc::new(crate::dsp::sampler::Sample { data: (0..SR as usize * 10).map(|i| (i as f32 * 0.05).sin() * 0.5).collect(), sr: SR }));
+        cache.insert(&path, Arc::new(crate::dsp::sampler::Sample { data: (0..SR as usize * 10).map(|i| (i as f32 * 0.05).sin() * 0.5).collect(), side: Vec::new(), sr: SR }));
         let mut r = Renderer::new(SR);
         r.set_project(Arc::new(p), Arc::new(cache));
         r.set_mode(PlayMode::Song);
         r.play();
         r
+    }
+
+    #[test]
+    fn stereo_samples_keep_their_stereo_image() {
+        // A real stereo WAV with sound only on the left: it must stay on the left.
+        let path = std::env::temp_dir().join(format!("estudio-izquierda-{}.wav", std::process::id()));
+        let spec = hound::WavSpec { channels: 2, sample_rate: SR, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut w = hound::WavWriter::create(&path, spec).unwrap();
+        for i in 0..SR as usize {
+            w.write_sample(((i as f32 * 0.05).sin() * 16000.0) as i16).unwrap();
+            w.write_sample(0i16).unwrap();
+        }
+        w.finalize().unwrap();
+        let mut p = base();
+        p.channels[0].instrument = Instrument::Sampler { path: path.clone(), root_key: 60 };
+        step(&mut p, 0, 0);
+        let mut cache = SampleCache::default();
+        cache.ensure(&path).unwrap();
+        let mut r = Renderer::new(SR);
+        let id = p.patterns[0].id;
+        r.set_project(Arc::new(p), Arc::new(cache));
+        r.set_mode(PlayMode::Pattern { id });
+        r.play();
+        let mut out = vec![0.0; 8192];
+        r.process(&mut out);
+        let (l, rr): (f32, f32) = out.chunks(2).fold((0.0, 0.0), |(a, b), f| (a.max(f[0].abs()), b.max(f[1].abs())));
+        let _ = std::fs::remove_file(&path);
+        assert!(l > 0.1, "el canal izquierdo suena: {l}");
+        assert!(rr < l * 0.05, "el derecho debe quedar en silencio: L {l} R {rr}");
     }
 
     fn loud(x: &[f32]) -> bool {

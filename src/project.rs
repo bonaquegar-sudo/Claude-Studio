@@ -47,7 +47,12 @@ pub struct Channel {
 pub enum Instrument {
     Synth(SynthParams),
     Drum { kind: DrumKind, tune: f32, decay: f32 },
-    Sampler { path: PathBuf, root_key: u8 },
+    /// `root_key`: the key a single file sounds at its own pitch (60 if left out; a `.sfz` ignores it).
+    Sampler {
+        path: PathBuf,
+        #[serde(default = "middle_c")]
+        root_key: u8,
+    },
     /// External VST3 instrument. `params`: id → normalized 0..1; `state`: the plugin's own preset blob (base64).
     Plugin {
         path: PathBuf,
@@ -404,9 +409,19 @@ pub fn param_mut<'a>(e: &'a mut Effect, name: &str) -> Option<&'a mut f32> {
     })
 }
 
+fn middle_c() -> u8 {
+    60
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sampler_root_key_is_optional() {
+        let i: Instrument = serde_json::from_str(r#"{"type":"sampler","path":"C:/x/piano.sfz"}"#).unwrap();
+        assert!(matches!(i, Instrument::Sampler { root_key: 60, .. }));
+    }
 
     #[test]
     fn automation_interpolates_and_holds() {

@@ -187,6 +187,13 @@ Antes de cada estribillo, en la última mitad del compás anterior, para el kick
 | Colchón | 0.3–0.4 | `high_pass` 200 Hz, `low_pass` 5 kHz, reverb al 35 % |
 | Glock | 0.25–0.3 | reverb al 30 % |
 
+**Imagen estéreo** (un beat en mono suena pequeño y barato). Los samples estéreo ya suenan abiertos; además:
+- violines de los stabs en pan −0.3 y chelos en +0.2;
+- hats en +0.15 y aro/percs en −0.25;
+- glock en +0.35;
+- colchón y reverbs abiertos;
+- kick, caja, 808 y gancho **en el centro**.
+
 **Master (volumen profesional)**:
 - `compressor` threshold −12, ratio 2, attack 30 ms, release 150 ms;
 - después `limiter` ceiling_db −1, release_ms 80 y **gain_db 5–8**.

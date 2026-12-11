@@ -242,6 +242,16 @@ impl Voice {
             Voice::Midi(m) => m.stage = if m.stage == 0 { 3 } else { m.stage.max(2) },
         }
     }
+    /// Left and right: samples keep their stereo image, the rest are mono.
+    pub fn next_stereo(&mut self) -> (f32, f32) {
+        match self {
+            Voice::Sample(v) => v.next_stereo(),
+            _ => {
+                let s = self.next();
+                (s, s)
+            }
+        }
+    }
     pub fn next(&mut self) -> f32 {
         match self {
             Voice::Synth(v) => v.next(),
@@ -337,7 +347,7 @@ mod tests {
     fn sampler_pitch() {
         let data: Vec<f32> = (0..44100).map(|i| (i as f32 * 440.0 * std::f32::consts::TAU / SR).sin() * 0.8).collect();
         let mut cache = SampleCache::default();
-        cache.insert(Path::new("sine.wav"), Arc::new(Sample { data, sr: 44100 }));
+        cache.insert(Path::new("sine.wav"), Arc::new(Sample { data, side: Vec::new(), sr: 44100 }));
         let inst = Instrument::Sampler { path: "sine.wav".into(), root_key: 69 };
         let mut v = Voice::new(&inst, 81, 1.0, SR, &cache).unwrap();
         let out = run(&mut v, 0.4);
