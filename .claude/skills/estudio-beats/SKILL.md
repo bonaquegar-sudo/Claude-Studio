@@ -87,7 +87,7 @@ Busca otros si los necesitas: siempre de la web oficial o del GitHub del autor, 
 **Presets de plugins**: `plugin_info` devuelve `programs` (los presets de fábrica) y el parámetro con `"preset": true`. Para cargar el preset número i de n, pon ese parámetro a `i / (n - 1)` con `set_plugin_params`. Elige el preset por su nombre y retoca encima (los retoques se conservan). `open_plugin_window` se lo enseña al usuario.
 
 ### Cuándo usar lo interno
-- `bass808`, `Sub`: subgraves de trap y drill.
+- `bass808`, `Sub`: subgraves de trap y drill. El `bass808` es mono: suena lo que dure la nota y, si una nota empieza antes de que acabe la anterior, **desliza** (slide) hasta ella. Un sinte con `glide` > 0 hace lo mismo (legato).
 - Sintes internos: pads oscuros, texturas y efectos de transición (un barrido de ruido que dura un compás antes de un estribillo, no una capa de fondo).
 - Si necesitas algo que no existe (crackle de vinilo realista si el usuario lo pide, trocear un audio, un groove humanizado complejo), **créalo** con un script en `herramientas/` (ver `CLAUDE.md`).
 
@@ -196,9 +196,13 @@ Pasos de 0 a 15 (1/16). "K" kick, "S" snare/clap, "H" hat cerrado, "O" hat abier
 - Low pass de 6–9 kHz en las keys y chorus muy suave. Ruido de vinilo solo si el usuario lo pide.
 
 ### Trap (130–150 BPM a medio tiempo, sin swing)
+- Batería del pack de trap de MusicRadar (ver `referencia-drill-uk.md`), no la interna.
 - K: 0, 7, 10 (varía por compás) · clap: 8 · H: semicorcheas con redobles de 1/32 (notas len 12) y tresillos al final de frase · O: 14.
-- 808 interno (`bass808`) con notas largas que siguen al kick, glides con notas solapadas y la tónica afinada a la tonalidad.
+- 808 interno (`bass808`) con notas largas que siguen al kick, slides solapando notas (1–2 cada 2 compases) y la tónica afinada a la tonalidad.
 - Melodía oscura: piano, campanas FM (Dexed) o pad. Pausas de 808 antes del drop.
+
+### Drill UK / drill (140–146 BPM a medio tiempo)
+**Antes de empezar, lee `referencia-drill-uk.md`** (en la carpeta de este skill): es una base de drill completa nota a nota, con sonidos, slides de 808, arreglo y mezcla. Hazla tuya, pero respeta lo que la hace drill: caja en el 3 del compás 1 y en el 4 del compás 2, hats en 3-3-2 con redobles en tresillo, kick sincopado y 808 con slides.
 
 ### R&B / Neo soul (65–80 BPM o 130–160 a medio tiempo, swing 0.2)
 - K: 0, 3, 10 · clap en 8, o en 4 y 12 · hats suaves con huecos.

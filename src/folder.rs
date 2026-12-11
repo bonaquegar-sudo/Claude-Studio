@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 pub const PROJECT_FILE: &str = "proyecto.estudio";
 const CLAUDE_MD: &str = include_str!("../plantilla/CLAUDE.md");
 const SKILL_MD: &str = include_str!("../.claude/skills/estudio-beats/SKILL.md");
+const DRILL_MD: &str = include_str!("../.claude/skills/estudio-beats/referencia-drill-uk.md");
 
 fn write_new(path: &Path, content: &str) -> Result<(), String> {
     if path.exists() {
@@ -27,6 +28,7 @@ pub fn create(dir: &Path, exe: &Path) -> Result<(), String> {
     write_new(&dir.join(".mcp.json"), &serde_json::to_string_pretty(&mcp).unwrap())?;
     write_new(&dir.join("CLAUDE.md"), CLAUDE_MD)?;
     write_new(&dir.join(".claude/skills/estudio-beats/SKILL.md"), SKILL_MD)?;
+    write_new(&dir.join(".claude/skills/estudio-beats/referencia-drill-uk.md"), DRILL_MD)?;
     write_new(&dir.join("herramientas/LEEME.md"), "# Herramientas de esta canción\n\n")
 }
 
@@ -64,6 +66,7 @@ mod tests {
         assert_eq!(mcp["mcpServers"]["estudio"]["args"][0], "mcp");
         assert!(std::fs::read_to_string(d.join("CLAUDE.md")).unwrap().contains("herramientas/"));
         assert!(d.join(".claude/skills/estudio-beats/SKILL.md").is_file());
+        assert!(d.join(".claude/skills/estudio-beats/referencia-drill-uk.md").is_file());
     }
 
     #[test]
