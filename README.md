@@ -29,6 +29,24 @@
 > **"Hazme un beat boom bap a 90 BPM con acordes de jazz."**
 > Claude crea los canales, programa la batería, escribe los acordes en el piano roll, arregla la canción en la playlist, mezcla mirando los niveles y te la exporta a MP3. Tú lo ves pasar en directo, lo retocas a mano y, si no te gusta, **Ctrl+Z**.
 
+## 🎧 Escúchalo: una base hecha por Claude
+
+<div align="center">
+
+<a href="https://raw.githubusercontent.com/bonaquegar-sudo/Claude-Studio/main/docs/audio/boombap.mp3"><img src="docs/img/vinilo.svg" width="360" alt="Vinilo girando: pulsa para escuchar el boom bap"></a>
+
+**[▶ Escuchar](https://raw.githubusercontent.com/bonaquegar-sudo/Claude-Studio/main/docs/audio/boombap.mp3)** · boom bap · Re menor · 90 BPM · 3:06
+
+</div>
+
+Una sesión nueva de Claude Code, una sola petición: **"Hazme una base de boom bap."** Todo lo demás lo decidió Claude como productor:
+- **Sonidos grabados**: descargó un piano viejo, un bajo con dedos y una batería acústica de FreePats (licencias libres).
+- **Groove humano**: swing a mano, caja tarde, notas fantasma y velocidades que respiran.
+- **Arreglo completo**: intro con filtro, estrofas de 16, estribillos con elementos extra, cortes de batería antes de cada estribillo, una pausa y un final que resuelve.
+- **Mezcla y entrega**: mezcló mirando los niveles y la exportó.
+
+La hizo en unos 5 minutos.
+
 ## 🎬 Así se ve en la práctica
 
 Este beat de jazz rap lo ha montado Claude **solo con órdenes MCP**, sin tocar el ratón:
@@ -54,10 +72,11 @@ Cada `apply` es **un solo paso de deshacer**, así que puedes volver atrás secc
 | 🎹 **Piano roll** | Notas con arrastre, redimensionado, rejilla y carril de velocidad |
 | 🎼 **Playlist** | Clips de patrón y de audio, con vista previa de notas y forma de onda |
 | 🎚️ **Mezclador** | Pistas con fader, pan, mute/solo, vúmetros y cadena de efectos |
-| 🔊 **Sonidos** | Sinte sustractivo, batería sintetizada (kick, snare, clap, hats, 808) y sampler WAV/MP3/FLAC |
+| 🔊 **Sonidos** | Sinte sustractivo, batería sintetizada (kick, snare, clap, hats, 808), sampler WAV/MP3/FLAC e **instrumentos multisample `.sfz`** (pianos, bajos y baterías grabados nota a nota, con capas de velocidad) |
+| 🎧 **Claude productor** | Trabaja con criterio propio: decide la visión, descarga sonidos reales, humaniza el groove, arregla con cortes y pausas, mezcla y pasa una revisión crítica antes de entregar |
 | 🌀 **Efectos** | EQ, compresor, reverb, delay, distorsión, filtro, chorus, limitador y bitcrusher |
 | 📈 **Automatización** | Carriles para volumen, paneo y cualquier parámetro de efecto, editables a mano o por Claude |
-| 🔌 **Plugins VST3** | Instrumentos y efectos externos por canción, con su propia ventana |
+| 🔌 **Plugins VST3** | Instrumentos y efectos externos por canción, con su propia ventana y sus presets de fábrica |
 | 🎤 **Remix con IA** | Detecta BPM y tonalidad, separa voz, batería, bajo y resto (Demucs) y lo reconstruye en otro género |
 | 🎨 **Temas** | Seis temas de color además de acento, fondo, escala y tamaño de letra a medida |
 | 💾 **Exportar** | WAV de 24 bits, MP3 y MP4 con forma de onda |
@@ -212,7 +231,7 @@ Tú y Claude pasáis por **las mismas órdenes**: por eso todo lo que hace Claud
 | `plantilla/CLAUDE.md` | Las reglas que recibe Claude en cada carpeta de canción |
 | `.claude/skills/estudio-beats/` | Recetas por género para Claude |
 
-Unas 7.000 líneas de Rust con 72 tests.
+Unas 7.500 líneas de Rust con 80 tests.
 
 ```powershell
 cargo test                       # tests
@@ -225,6 +244,7 @@ cargo test -- --include-ignored  # también la exportación con ffmpeg
 - [x] **Fase 2:** automatización (volumen, paneo y parámetros de efectos), chorus, limitador y bitcrusher, 12 presets más, 6 temas
 - [x] **Fase 3:** plugins VST3 (instrumentos y efectos) por carpeta de canción, con su ventana propia
 - [x] **Fase 4:** importar canciones, detectar BPM y tonalidad, separar pistas con IA (Demucs), remix por género
+- [x] **Fase 5:** Claude como productor profesional, instrumentos multisample `.sfz` y presets de plugins
 - [ ] **Siguiente:** plugins CLAP, cambiar el tempo del audio (time-stretch), audio en estéreo
 
 ---
