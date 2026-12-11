@@ -55,7 +55,7 @@ Cuéntale al usuario, como un productor: qué has hecho, las 3–4 decisiones cl
 
 ## Paleta: sonidos reales
 
-Todo se descarga **dentro de la carpeta de la canción** (`samples/` o `plugins/`), nunca a nivel global. Descomprime con `tar -xf archivo.7z` (Windows 10+ lo trae; también vale `7z x`) y borra el archivo comprimido después.
+Todo se descarga **dentro de la carpeta de la canción** (`samples/` o `plugins/`), nunca a nivel global. Descomprime con el tar de Windows por su ruta completa, `C:\Windows\System32\tar.exe -xf archivo.7z` (el `tar` de Git Bash no abre .7z; también vale `7z x` si está instalado). Borra el comprimido solo después de comprobar que se extrajo.
 
 ### Librerías de instrumentos (FreePats, licencias libres CC0/CC-BY, descarga directa)
 
@@ -70,7 +70,7 @@ Son instrumentos multisample `.sfz`: cárgalos con `add_channel` y `{"type":"sam
 | Batería acústica Muldjord (CC-BY 4.0: cítala en `herramientas/LEEME.md`) | Golpes sueltos de bombo, caja, hi-hats, platos, toms | https://github.com/freepats/muldjordkit/releases/download/2020-10-18/MuldjordKit-SFZ+FLAC-20201018.7z |
 | Otros (cuerdas, vientos, órganos, guitarras…) | Lo que pida el tema | Busca en https://freepats.zenvoid.org/ (mira la licencia de cada uno) |
 
-**Batería Muldjord**: no cargues su `.sfz` entero (son 160 MB y tarda en cargar). Extrae solo las carpetas que vas a usar (`tar -xf MuldjordKit...7z "*/samples/KdrumL/*" "*/samples/Snare1/*" "*/samples/HihatClosed/*"`). Luego usa **un archivo por canal** como sampler, igual que en una MPC. Carpetas: `KdrumL`/`KdrumR` (bombo), `Snare1`/`Snare2` (caja), `SnareRest1/2` (golpe en el aro, para ghosts), `HihatClosed`, `HihatOpen`, `RideL`/`RideR`, `RideLBell`, `CrashL`/`CrashR`, `China`, `Tom1`…`Tom4`. El número del archivo sube con la fuerza del golpe: números altos para los golpes principales y bajos para notas fantasma. Para que la caja no suene a metralleta, usa dos archivos parecidos en dos canales y altérnalos.
+**Batería Muldjord**: no cargues su `.sfz` entero (son 160 MB y tarda en cargar). Extrae solo las carpetas que vas a usar (`C:\Windows\System32\tar.exe -xf MuldjordKit...7z "*/samples/KdrumL/*" "*/samples/Snare1/*" "*/samples/HihatClosed/*"`). Luego usa **un archivo por canal** como sampler, igual que en una MPC. Carpetas: `KdrumL`/`KdrumR` (bombo), `Snare1`/`Snare2` (caja), `SnareRest1/2` (golpe en el aro, para ghosts), `HihatClosed`, `HihatOpen`, `RideL`/`RideR`, `RideLBell`, `CrashL`/`CrashR`, `China`, `Tom1`…`Tom4`. El número del archivo sube con la fuerza del golpe: números altos para los golpes principales y bajos para notas fantasma. Para que la caja no suene a metralleta, usa dos archivos parecidos en dos canales y altérnalos.
 
 **Truco de productor**: una batería acústica se vuelve "de disco sampleado" con bitcrusher suave (12 bits, downsample 2), compresión fuerte y el kick bajado de tono (`root_key` 62–64 y tocado en key 60).
 
