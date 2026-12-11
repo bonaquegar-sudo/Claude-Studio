@@ -35,6 +35,26 @@ struct Active {
     cut: bool,
     /// Playlist track it was started from (song mode): muting the track silences it at once.
     track: Option<usize>,
+    /// Not yet matched against the note it may take over (mono channels).
+    fresh: bool,
+    /// Frames until a newer note on its mono channel takes over; then it fades out.
+    kill_in: Option<u32>,
+    gain: f32,
+    fade: f32,
+}
+
+/// Crossfade when a mono note takes over another (frames).
+const XFADE: f32 = 96.0;
+/// 808 slide time between overlapping notes (seconds).
+const GLIDE_808: f32 = 0.09;
+
+/// Mono channels and their glide: the 808 slides between overlapping notes; a synth with glide too.
+fn mono_glide(inst: &Instrument) -> Option<f32> {
+    match inst {
+        Instrument::Drum { kind: DrumKind::Bass808, .. } => Some(GLIDE_808),
+        Instrument::Synth(s) if s.glide > 0.0 => Some(s.glide),
+        _ => None,
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -203,7 +223,7 @@ impl Renderer {
         if self.voices.len() >= MAX_VOICES {
             self.voices.remove(0);
         }
-        self.voices.push(Active { voice, channel, mixer, delay, off_in, cut: false, track });
+        self.voices.push(Active { voice, channel, mixer, delay, off_in, cut: false, track, fresh: true, kill_in: None, gain: 1.0, fade: 0.0 });
     }
 
     /// Schedules notes of `pat` whose (swung) start falls in local ticks [a, b).
@@ -363,6 +383,31 @@ impl Renderer {
             b[1][..n].fill(0.0);
         }
         let chans = &self.chans;
+        // Mono channels: a note starting in this block takes over the one already sounding there:
+        // sliding from it if that note is still held, cutting it in any case.
+        for j in 0..self.voices.len() {
+            if !self.voices[j].fresh || self.voices[j].delay >= n as u32 {
+                continue;
+            }
+            self.voices[j].fresh = false;
+            let Some(ch) = self.voices[j].channel else { continue };
+            let Some(glide) = self.p.channel(ch).and_then(|c| mono_glide(&c.instrument)) else { continue };
+            let d = self.voices[j].delay;
+            for k in 0..self.voices.len() {
+                let o = &self.voices[k];
+                if k == j || o.channel != Some(ch) || o.fresh || o.cut || o.kill_in.is_some() || o.fade < 0.0 {
+                    continue;
+                }
+                let held = o.off_in.is_some_and(|off| off > d);
+                let state = o.voice.mono_state();
+                self.voices[k].kill_in = Some(d);
+                if let (true, Some((hz, level))) = (held, state) {
+                    self.voices[j].voice.slide_from(hz, level, glide);
+                    self.voices[j].gain = 0.0;
+                    self.voices[j].fade = 1.0 / XFADE;
+                }
+            }
+        }
         let tracks = &self.p.tracks;
         for v in &mut self.voices {
             let cm = v.channel.and_then(|id| chans.iter().find(|c| c.id == id).copied());
@@ -402,7 +447,25 @@ impl Renderer {
                     m.stage = match m.stage { 0 => 1, 2 => 3, s => s };
                     continue;
                 }
-                let s = v.voice.next();
+                if let Some(k) = &mut v.kill_in {
+                    if *k == 0 {
+                        v.kill_in = None;
+                        v.fade = -1.0 / XFADE;
+                    } else {
+                        *k -= 1;
+                    }
+                }
+                let mut s = v.voice.next();
+                if v.fade != 0.0 {
+                    v.gain = (v.gain + v.fade).clamp(0.0, 1.0);
+                    s *= v.gain;
+                    if v.gain >= 1.0 {
+                        v.fade = 0.0;
+                    } else if v.gain <= 0.0 && v.fade < 0.0 {
+                        v.cut = true;
+                        break;
+                    }
+                }
                 if !mute {
                     bus[0][i] += s * gl;
                     bus[1][i] += s * gr;
@@ -719,5 +782,88 @@ mod tests {
         r.play();
         let out = run(&mut r, 4000);
         assert!(first_sound(&out, 0) < 128, "el sample no continúa al reanudar: {}", first_sound(&out, 0));
+    }
+
+    /// Left channel as rendered (signed), for pitch checks.
+    fn raw(r: &mut Renderer, frames: usize) -> Vec<f32> {
+        let mut out = vec![0.0; frames * 2];
+        for chunk in out.chunks_mut(1024) {
+            r.process(chunk);
+        }
+        out.chunks(2).map(|f| f[0]).collect()
+    }
+
+    /// Hz from upward zero crossings between `a` and `b` seconds.
+    fn hz_between(x: &[f32], a: f32, b: f32) -> f32 {
+        let w = &x[(a * SR as f32) as usize..(b * SR as f32) as usize];
+        w.windows(2).filter(|p| p[0] < 0.0 && p[1] >= 0.0).count() as f32 / (b - a)
+    }
+
+    /// Energy of `hz` between `a` and `b` seconds (Goertzel), normalized by the window length.
+    fn energy(x: &[f32], hz: f32, a: f32, b: f32) -> f32 {
+        let w = &x[(a * SR as f32) as usize..(b * SR as f32) as usize];
+        let c = 2.0 * (std::f32::consts::TAU * hz / SR as f32).cos();
+        let (mut s1, mut s2) = (0.0f32, 0.0f32);
+        for (i, v) in w.iter().enumerate() {
+            let hann = 0.5 - 0.5 * (std::f32::consts::TAU * i as f32 / w.len() as f32).cos();
+            let s0 = v * hann + c * s1 - s2;
+            s2 = s1;
+            s1 = s0;
+        }
+        (s1 * s1 + s2 * s2 - c * s1 * s2).sqrt() / w.len() as f32
+    }
+
+    /// Hz from the gap between the two upward zero crossings that follow `t` seconds.
+    fn hz_at(x: &[f32], t: f32) -> f32 {
+        let from = (t * SR as f32) as usize;
+        let ups: Vec<usize> = (from..x.len() - 1).filter(|&i| x[i] < 0.0 && x[i + 1] >= 0.0).take(2).collect();
+        SR as f32 / (ups[1] - ups[0]) as f32
+    }
+
+    /// 120 BPM (1 s = 192 ticks): C2 from 0 s to 1 s, G2 from 0.5 s to 1.5 s, so they overlap.
+    fn overlapping_c2_g2(inst: Instrument) -> Renderer {
+        let mut p = base();
+        p.tempo = 120.0;
+        p.channels[0].instrument = inst;
+        let ch = p.channels[0].id;
+        p.patterns[0].notes = vec![
+            Note { channel: ch, start: 0, len: 192, key: 36, velocity: 1.0 },
+            Note { channel: ch, start: 96, len: 192, key: 43, velocity: 1.0 },
+        ];
+        renderer(p)
+    }
+
+    #[test]
+    fn bass808_slides_into_an_overlapping_note() {
+        let out = raw(&mut overlapping_c2_g2(Instrument::Drum { kind: DrumKind::Bass808, tune: 1.0, decay: 4.0 }), SR as usize);
+        let (a, b) = (hz_between(&out, 0.2, 0.45), hz_between(&out, 0.75, 0.95));
+        assert!((a - 65.4).abs() < 5.0, "primera nota C2: {a}");
+        assert!((b - 98.0).abs() < 5.0, "tras el slide, G2: {b}");
+        let (c2, g2) = (energy(&out, 65.4, 0.75, 0.95), energy(&out, 98.0, 0.75, 0.95));
+        assert!(c2 < g2 * 0.05, "la nota vieja sigue sonando debajo: C2 {c2} vs G2 {g2}");
+    }
+
+    #[test]
+    fn bass808_stops_when_its_note_ends() {
+        let mut p = base();
+        p.tempo = 120.0;
+        p.channels[0].instrument = Instrument::Drum { kind: DrumKind::Bass808, tune: 1.0, decay: 4.0 };
+        let ch = p.channels[0].id;
+        p.patterns[0].notes = vec![Note { channel: ch, start: 0, len: 48, key: 36, velocity: 1.0 }];
+        let out = run(&mut renderer(p), SR as usize / 2);
+        assert!(out[..SR as usize / 5].iter().any(|s| *s > 0.1), "no suena");
+        assert!(out[(SR as f32 * 0.4) as usize..].iter().all(|s| *s < 0.01), "sigue sonando tras acabar la nota");
+    }
+
+    #[test]
+    fn synth_glide_slides_overlapping_notes() {
+        let synth = SynthParams { osc1: Wave::Sine, osc2: Wave::Sine, osc_mix: 0.0, attack: 0.001, sustain: 1.0, cutoff: 18000.0, resonance: 0.0, glide: 0.1, ..SynthParams::default() };
+        let out = raw(&mut overlapping_c2_g2(Instrument::Synth(synth)), SR as usize);
+        let mid = hz_at(&out, 0.515);
+        assert!(mid > 68.0 && mid < 94.0, "durante el glide la altura va de C2 a G2: {mid}");
+        let (c2, g2) = (energy(&out, 65.4, 0.75, 0.95), energy(&out, 98.0, 0.75, 0.95));
+        assert!(c2 < g2 * 0.05, "la nota vieja sigue sonando debajo: C2 {c2} vs G2 {g2}");
+        let end = hz_between(&out, 0.75, 0.95);
+        assert!((end - 98.0).abs() < 5.0, "tras el glide, solo G2: {end}");
     }
 }

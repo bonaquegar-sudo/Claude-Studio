@@ -95,6 +95,14 @@ impl Adsr {
     pub fn done(&self) -> bool {
         self.stage == Stage::Done
     }
+    pub fn level(&self) -> f32 {
+        self.level
+    }
+    /// Legato: carry on from `level` with no new attack.
+    pub fn continue_at(&mut self, level: f32) {
+        self.level = level;
+        self.stage = if level > self.s { Stage::Decay } else { Stage::Sustain };
+    }
 }
 
 /// RBJ cookbook biquad (transposed direct form II).
@@ -210,11 +218,27 @@ impl Voice {
             Instrument::Plugin { .. } => Voice::Midi(MidiVoice { key, velocity, stage: 0 }),
         })
     }
+    /// Pitch (Hz) and level of a voice that can slide (synth, 808).
+    pub fn mono_state(&self) -> Option<(f32, f32)> {
+        match self {
+            Voice::Synth(v) => Some(v.state()),
+            Voice::Drum(v) => v.state(),
+            _ => None,
+        }
+    }
+    /// Legato: start at `hz` and `level` (the note it takes over) and glide to its own pitch.
+    pub fn slide_from(&mut self, hz: f32, level: f32, glide_s: f32) {
+        match self {
+            Voice::Synth(v) => v.slide_from(hz, level, glide_s),
+            Voice::Drum(v) => v.slide_from(hz, level, glide_s),
+            _ => {}
+        }
+    }
     pub fn note_off(&mut self) {
         match self {
             Voice::Synth(v) => v.note_off(),
             Voice::Sample(v) => v.note_off(),
-            Voice::Drum(_) => {}
+            Voice::Drum(v) => v.note_off(),
             Voice::Midi(m) => m.stage = if m.stage == 0 { 3 } else { m.stage.max(2) },
         }
     }
